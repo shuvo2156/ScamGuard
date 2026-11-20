@@ -1,14 +1,21 @@
 package com.bridgeguard.app.service
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.bridgeguard.app.MainActivity
@@ -17,9 +24,30 @@ import com.bridgeguard.app.domain.model.InterceptedAlert
 import com.bridgeguard.app.domain.model.ScamRiskLevel
 import com.bridgeguard.app.domain.repository.AlertRepository
 
+data class ExtractedNotificationContent(
+    val title: String,
+    val body: String,
+    val combinedText: String
+)
+
 class BridgeGuardNotificationListenerService : NotificationListenerService() {
 
     private val engine = ScamDetectionEngine()
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        isServiceConnected = true
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        isServiceConnected = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                requestRebind(ComponentName(this, BridgeGuardNotificationListenerService::class.java))
+            } catch (_: Exception) {}
+        }
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
@@ -29,23 +57,20 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
         // Never analyze BridgeGuard's own notifications to prevent notification loops
         if (pkg == applicationContext.packageName) return
 
-        val extras = sbn.notification?.extras ?: return
-        val title = extras.getString("android.title") ?: extras.getCharSequence("android.title")?.toString() ?: ""
-        val text = extras.getCharSequence("android.text")?.toString() ?: ""
-        val bigText = extras.getCharSequence("android.bigText")?.toString() ?: ""
+        val notification = sbn.notification ?: return
+        val extras = notification.extras ?: return
 
-        val fullContent = listOf(title, text, bigText)
-            .filter { it.isNotBlank() }
-            .distinct()
-            .joinToString("\n")
+        val extracted = extractNotification(extras)
+        if (extracted.combinedText.isBlank()) return
 
-        if (fullContent.isBlank()) return
+        val sender = extracted.title.ifBlank { resolveAppName(pkg) }
+        val messageToAnalyze = if (extracted.body.isNotBlank()) extracted.body else extracted.combinedText
 
         processAndAlert(
             context = applicationContext,
             packageName = pkg,
-            sender = title.ifBlank { resolveAppName(pkg) },
-            message = fullContent,
+            sender = sender,
+            message = messageToAnalyze,
             engine = engine
         )
     }
@@ -54,10 +79,29 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
         const val CHANNEL_ID = "bridgeguard_scam_alerts"
         const val CHANNEL_NAME = "BridgeGuard Scam Shield"
 
+        var isServiceConnected by mutableStateOf(false)
+
         fun isPermissionGranted(context: Context): Boolean {
-            val pkgName = context.packageName
+            val enabled = NotificationManagerCompat.getEnabledListenerPackages(context)
+            if (enabled.contains(context.packageName)) return true
             val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
-            return flat != null && flat.contains(pkgName)
+            return flat != null && flat.contains(context.packageName)
+        }
+
+        fun rebindService(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                try {
+                    NotificationListenerService.requestRebind(
+                        ComponentName(context, BridgeGuardNotificationListenerService::class.java)
+                    )
+                } catch (_: Exception) {}
+            }
+            try {
+                val pm = context.packageManager
+                val component = ComponentName(context, BridgeGuardNotificationListenerService::class.java)
+                pm.setComponentEnabledSetting(component, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+                pm.setComponentEnabledSetting(component, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+            } catch (_: Exception) {}
         }
 
         fun openPermissionSettings(context: Context) {
@@ -67,15 +111,86 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
             context.startActivity(intent)
         }
 
+        fun extractNotification(extras: Bundle): ExtractedNotificationContent {
+            val title = extras.getString("android.title")
+                ?: extras.getCharSequence("android.title")?.toString()
+                ?: extras.getCharSequence("android.title.big")?.toString()
+                ?: ""
+
+            val text = extras.getCharSequence("android.text")?.toString() ?: ""
+            val bigText = extras.getCharSequence("android.bigText")?.toString() ?: ""
+            val subText = extras.getCharSequence("android.subText")?.toString() ?: ""
+
+            val lines = mutableListOf<String>()
+
+            // 1. Direct message text & bigText
+            if (text.isNotBlank()) lines.add(text.trim())
+            if (bigText.isNotBlank() && bigText.trim() != text.trim()) lines.add(bigText.trim())
+
+            // 2. Multi-line InboxStyle (android.textLines)
+            val textLines = extras.getCharSequenceArray("android.textLines")
+            if (textLines != null) {
+                for (item in textLines) {
+                    val str = item?.toString()?.trim()
+                    if (!str.isNullOrBlank() && !lines.contains(str)) {
+                        lines.add(str)
+                    }
+                }
+            }
+
+            // 3. MessagingStyle messages (WhatsApp, Telegram, Signal, Google Messages)
+            val messagesParcelable = extras.getParcelableArray("android.messages")
+                ?: (extras.get("android.messages") as? Array<*>)
+            if (messagesParcelable != null) {
+                for (item in messagesParcelable) {
+                    if (item is Bundle) {
+                        val msgText = item.getCharSequence("text")?.toString()?.trim()
+                        if (!msgText.isNullOrBlank() && !lines.contains(msgText)) {
+                            lines.add(msgText)
+                        }
+                    }
+                }
+            }
+
+            // 4. MessagingStyle historic messages
+            val historicParcelable = extras.getParcelableArray("android.messages.historic")
+                ?: (extras.get("android.messages.historic") as? Array<*>)
+            if (historicParcelable != null) {
+                for (item in historicParcelable) {
+                    if (item is Bundle) {
+                        val msgText = item.getCharSequence("text")?.toString()?.trim()
+                        if (!msgText.isNullOrBlank() && !lines.contains(msgText)) {
+                            lines.add(msgText)
+                        }
+                    }
+                }
+            }
+
+            val body = lines.joinToString("\n")
+            val combined = if (body.isNotBlank()) {
+                if (title.isNotBlank() && !body.contains(title)) "$title\n$body" else body
+            } else {
+                title
+            }
+
+            return ExtractedNotificationContent(
+                title = title.trim(),
+                body = body.trim(),
+                combinedText = combined.trim()
+            )
+        }
+
         fun resolveAppName(packageName: String): String {
-            return when (packageName) {
-                "com.kakao.talk" -> "KakaoTalk"
-                "com.whatsapp" -> "WhatsApp"
-                "org.telegram.messenger" -> "Telegram"
-                "com.google.android.apps.messaging",
-                "com.samsung.android.messaging",
-                "com.android.mms" -> "SMS / Messages"
-                "jp.naver.line.android" -> "LINE"
+            return when {
+                packageName.startsWith("com.whatsapp") -> "WhatsApp"
+                packageName == "com.kakao.talk" -> "KakaoTalk"
+                packageName.contains("telegram") -> "Telegram"
+                packageName.contains("line") -> "LINE"
+                packageName in listOf(
+                    "com.google.android.apps.messaging",
+                    "com.samsung.android.messaging",
+                    "com.android.mms"
+                ) -> "SMS / Messages"
                 else -> packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
             }
         }
@@ -86,12 +201,8 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
             sender: String,
             message: String,
             engine: ScamDetectionEngine = ScamDetectionEngine()
-        ): InterceptedAlert? {
+        ): InterceptedAlert {
             val analysis = engine.analyze(message)
-            if (analysis.riskLevel == ScamRiskLevel.SAFE) {
-                return null
-            }
-
             val appName = resolveAppName(packageName)
             val alert = InterceptedAlert(
                 packageName = packageName,
@@ -101,8 +212,14 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
                 analysisResult = analysis
             )
 
-            AlertRepository.addAlert(alert)
-            showWarningNotification(context, alert)
+            // Record into live repository (both safe scans and threat alerts)
+            AlertRepository.recordScan(alert)
+
+            // If a threat is detected (SUSPICIOUS or DANGEROUS), dispatch high-priority warning notification
+            if (analysis.riskLevel != ScamRiskLevel.SAFE) {
+                showWarningNotification(context, alert)
+            }
+
             return alert
         }
 
@@ -117,6 +234,8 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
                 ).apply {
                     description = "Alerts for high-risk scam messages detected in real-time"
                     enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 400, 200, 400)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
                 notificationManager.createNotificationChannel(channel)
             }
@@ -150,6 +269,7 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
                 )
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)
                 .build()
@@ -157,7 +277,7 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
             try {
                 NotificationManagerCompat.from(context).notify(alert.id.hashCode(), notification)
             } catch (_: SecurityException) {
-                // In case POST_NOTIFICATIONS is not yet granted by user, repository already holds the alert
+                // Handled if runtime POST_NOTIFICATIONS is not yet permitted
             }
         }
     }

@@ -555,6 +555,70 @@ class ScamDetectionEngine(
                     norm.contains("즉시 처리") || norm.contains("17시까지") ||
                     norm.contains("within 2 hours") || norm.contains("today by") ||
                     norm.contains("urgent deadline")
+            },
+
+            // --- WHATSAPP & MESSENGER ACCOUNT TAKEOVER / TASK SCAMS ---
+            ScamRule(
+                id = "MSG_WHATSAPP_CODE_TAKEOVER",
+                category = ScamCategory.MESSENGER_PHISHING,
+                weight = 50,
+                titleEn = "WhatsApp / Messenger 6-Digit Code Theft",
+                titleKo = "카카오톡·왓츠앱 6자리 인증번호 탈취 시도",
+                explanationEn = "Falsely claiming a 6-digit WhatsApp code or OTP was sent by mistake and asking you to forward it.",
+                explanationKo = "인증번호나 6자리 왓츠앱 코드를 잘못 보냈다며 다시 알려달라고 요구하는 계정 탈취 수법입니다."
+            ) { norm, _ ->
+                val mentionsCode = norm.contains("whatsapp code") || norm.contains("whatsapp verification") ||
+                    norm.contains("6-digit code") || norm.contains("6 digit code") ||
+                    norm.contains("verification code") || norm.contains("인증번호") ||
+                    norm.contains("인증 번호") || norm.contains("otp")
+                val mentionsMistakeOrSend = norm.contains("send it back") || norm.contains("send me") ||
+                    norm.contains("wrong number") || norm.contains("accidentally sent") ||
+                    norm.contains("forward") || norm.contains("잘못 보냈") ||
+                    norm.contains("알려줘") || norm.contains("보내줘") ||
+                    norm.contains("다시 보내")
+                mentionsCode && mentionsMistakeOrSend
+            },
+
+            ScamRule(
+                id = "JOB_ONLINE_TASK_PART_TIME",
+                category = ScamCategory.ILLEGAL_PART_TIME_JOB,
+                weight = 45,
+                titleEn = "WhatsApp / Telegram Online Task Scam",
+                titleKo = "왓츠앱 / 텔레그램 온라인 리뷰·좋아요 미끼 알바",
+                explanationEn = "Unsolicited messenger offer promising high daily salary for liking videos or rating products.",
+                explanationKo = "유튜브 좋아요, 쇼핑몰 리뷰 작성 등 단순 업무로 일당 수십만원을 벌 수 있다며 유인하는 신종 사기입니다."
+            ) { norm, _ ->
+                val mentionsJobOffer = norm.contains("part time") || norm.contains("part-time") ||
+                    norm.contains("online job") || norm.contains("task job") ||
+                    norm.contains("review job") || norm.contains("like video") ||
+                    norm.contains("youtube like") || norm.contains("flexible job") ||
+                    norm.contains("daily income") || norm.contains("daily salary") ||
+                    norm.contains("간단한 알바") || norm.contains("온라인 부업")
+                val mentionsRewardsOrApp = norm.contains("whatsapp") || norm.contains("telegram") ||
+                    norm.contains("earn") || norm.contains("daily") ||
+                    norm.contains("usd") || norm.contains("krw") ||
+                    norm.contains("수익") || norm.contains("원")
+                mentionsJobOffer && mentionsRewardsOrApp
+            },
+
+            ScamRule(
+                id = "MSG_URGENT_MONEY_TRANSFER",
+                category = ScamCategory.MESSENGER_PHISHING,
+                weight = 40,
+                titleEn = "Urgent Messenger Money Demand",
+                titleKo = "메신저 긴급 금전 이체 요구",
+                explanationEn = "Urgent request to transfer money claiming an emergency while avoiding phone calls.",
+                explanationKo = "통화가 어렵다는 핑계를 대며 메신저로 급하게 돈을 송금해 달라고 요청합니다."
+            ) { norm, _ ->
+                val mentionsMoney = norm.contains("send money") || norm.contains("urgent transfer") ||
+                    norm.contains("need money") || norm.contains("wire transfer") ||
+                    norm.contains("돈 보내") || norm.contains("송금해") ||
+                    norm.contains("입금해")
+                val mentionsEmergency = norm.contains("emergency") || norm.contains("urgent") ||
+                    norm.contains("cant call") || norm.contains("cannot call") ||
+                    norm.contains("급해서") || norm.contains("통화 안돼") ||
+                    norm.contains("급한 일")
+                mentionsMoney && mentionsEmergency
             }
         )
 

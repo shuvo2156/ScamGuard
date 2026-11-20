@@ -1,10 +1,19 @@
 package com.bridgeguard.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -88,6 +97,21 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
     var isShieldActive by remember {
         mutableStateOf(BridgeGuardNotificationListenerService.isPermissionGranted(context))
     }
+    var hasPostNotificationPermission by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+        )
+    }
+
+    val postNotificationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        hasPostNotificationPermission = isGranted
+    }
 
     var inputText by remember {
         mutableStateOf(ScamEngineVerifier.testSuite.first().sampleMessage)
@@ -102,6 +126,13 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
     // Refresh permission status on resume
     LaunchedEffect(Unit) {
         isShieldActive = BridgeGuardNotificationListenerService.isPermissionGranted(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            hasPostNotificationPermission = granted
+            if (!granted) {
+                postNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
     }
 
     Column(
@@ -193,11 +224,54 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                 } else {
                     OutlinedButton(
                         onClick = {
+                            BridgeGuardNotificationListenerService.rebindService(context)
                             isShieldActive = BridgeGuardNotificationListenerService.isPermissionGranted(context)
                         },
                         shape = RoundedCornerShape(8.dp)
                     ) {
-                        Text(text = if (isKorean) "새로고침" else "Check", fontSize = 11.sp)
+                        Text(text = if (isKorean) "재연결 / 상태확인" else "Reconnect", fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+
+        // Heads-up Alert Popup Permission Banner for Android 13+
+        if (!hasPostNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF3C7))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isKorean) "🔔 경고 알림 팝업 권한 필요" else "🔔 Warning Popup Permission Needed",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = Color(0xFF92400E)
+                        )
+                        Text(
+                            text = if (isKorean)
+                                "피싱 감지 시 화면 상단에 경고 팝업을 띄우려면 권한이 필요합니다."
+                            else
+                                "Required on Android 13+ to display instant heads-up scam warnings.",
+                            fontSize = 10.sp,
+                            color = Color(0xFFB45309)
+                        )
+                    }
+                    Button(
+                        onClick = { postNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706))
+                    ) {
+                        Text(text = if (isKorean) "허용하기" else "Grant", fontSize = 11.sp)
                     }
                 }
             }
@@ -367,10 +441,63 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
 
             1 -> {
                 // Tab 1: Shield Alerts (Notification Interception History & Simulator)
+                var showAllScans by remember { mutableStateOf(false) }
+                val currentDisplayList = if (showAllScans) AlertRepository.allScans else AlertRepository.alerts
+
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    // Real-Time Interception Stats Banner
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = if (isKorean) "📡 실시간 인터셉트 상태" else "📡 Real-time Interception Feed",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = Color(0xFF1F2937)
+                                    )
+                                    Text(
+                                        text = if (isKorean)
+                                            "총 검사: ${AlertRepository.totalScannedCount}건 | 차단된 위협: ${AlertRepository.alerts.size}건"
+                                        else
+                                            "Total Scanned: ${AlertRepository.totalScannedCount} | Threats: ${AlertRepository.alerts.size}",
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF4B5563)
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .background(
+                                            if (isShieldActive) Color(0xFFD1FAE5) else Color(0xFFFEE2E2),
+                                            RoundedCornerShape(6.dp)
+                                        )
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                    Text(
+                                        text = if (isShieldActive) "ACTIVE" else "OFFLINE",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isShieldActive) Color(0xFF065F46) else Color(0xFFDC2626)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // Simulator Card
                     item {
                         Card(
@@ -380,22 +507,89 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Text(
-                                    text = if (isKorean) "🔔 실시간 알림 방어 시뮬레이터" else "🔔 Background Alert Simulator",
-                                    fontSize = 15.sp,
+                                    text = if (isKorean) "🔔 실시간 알림 방어 시뮬레이터 (WhatsApp & KakaoTalk)" else "🔔 Real-time Shield Simulator (WhatsApp & SMS)",
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF111827)
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = if (isKorean)
-                                        "카카오톡, WhatsApp, SMS로부터 피싱 알림이 도착했을 때의 실시간 감지 및 경고 알림 동작을 테스트합니다."
+                                        "버튼을 눌러 WhatsApp의 실제 사기 메시지 및 일반 메시지 도착 시의 실시간 감지 동작을 테스트하세요."
                                     else
-                                        "Simulate incoming notifications from KakaoTalk, WhatsApp, and SMS to test real-time interception.",
-                                    fontSize = 12.sp,
+                                        "Tap below to simulate incoming WhatsApp scam attempts, OTP thefts, or safe chats.",
+                                    fontSize = 11.sp,
                                     color = Color(0xFF6B7280)
                                 )
-                                Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
 
+                                // Row 1: WhatsApp Test Suite
+                                Text(
+                                    text = "WhatsApp Scenarios:",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF047857)
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            BridgeGuardNotificationListenerService.processAndAlert(
+                                                context = context,
+                                                packageName = "com.whatsapp",
+                                                sender = "+82-10-2345-6789",
+                                                message = "High paying daily job for foreign students! Rent your bank account or debit card for 1,000,000 KRW daily.",
+                                                engine = engine
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                                    ) {
+                                        Text(text = "🚨 WA Card Rent", fontSize = 10.sp, color = Color.White)
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            BridgeGuardNotificationListenerService.processAndAlert(
+                                                context = context,
+                                                packageName = "com.whatsapp",
+                                                sender = "+1-555-019-2834",
+                                                message = "Hey sorry! I accidentally sent my 6-digit WhatsApp verification code to your number by mistake. Can you please forward or send it back quickly?",
+                                                engine = engine
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669))
+                                    ) {
+                                        Text(text = "🚨 WA Code Theft", fontSize = 10.sp, color = Color.White)
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            BridgeGuardNotificationListenerService.processAndAlert(
+                                                context = context,
+                                                packageName = "com.whatsapp",
+                                                sender = "Classmate Mina",
+                                                message = "Hey! Are you in the dormitory? Let's go to the central library study room at 2 PM.",
+                                                engine = engine
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD1FAE5))
+                                    ) {
+                                        Text(text = "🟢 WA Safe Chat", fontSize = 10.sp, color = Color(0xFF065F46))
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                // Row 2: KakaoTalk & SMS
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -411,27 +605,10 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                                             )
                                         },
                                         modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFBBF24))
                                     ) {
-                                        Text(text = "🟡 KakaoTalk", fontSize = 11.sp, color = Color(0xFF78350F))
-                                    }
-
-                                    Button(
-                                        onClick = {
-                                            BridgeGuardNotificationListenerService.processAndAlert(
-                                                context = context,
-                                                packageName = "com.whatsapp",
-                                                sender = "+82-10-xxxx-xxxx",
-                                                message = "High paying daily job for foreign students! Rent your bank account or debit card for 1,000,000 KRW daily.",
-                                                engine = engine
-                                            )
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
-                                    ) {
-                                        Text(text = "🟢 WhatsApp", fontSize = 11.sp, color = Color.White)
+                                        Text(text = "🟡 KakaoTalk Threat", fontSize = 10.sp, color = Color(0xFF78350F))
                                     }
 
                                     Button(
@@ -445,45 +622,77 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                                             )
                                         },
                                         modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6))
                                     ) {
-                                        Text(text = "🔵 SMS Smish", fontSize = 11.sp, color = Color.White)
+                                        Text(text = "🔵 SMS Smish APK", fontSize = 10.sp, color = Color.White)
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Alerts Header & Clear Button
+                    // Filter Row: Threats vs All Scans
                     item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = if (isKorean)
-                                    "차단 및 감지된 위협 (${AlertRepository.alerts.size}건)"
-                                else
-                                    "Intercepted Threats (${AlertRepository.alerts.size})",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                color = Color(0xFF374151)
-                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(
+                                            if (!showAllScans) Color(0xFFDC2626) else Color(0xFFE5E7EB),
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable { showAllScans = false }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = if (isKorean)
+                                            "🚨 위험 알림 (${AlertRepository.alerts.size})"
+                                        else
+                                            "🚨 Threats (${AlertRepository.alerts.size})",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = if (!showAllScans) Color.White else Color(0xFF374151)
+                                    )
+                                }
 
-                            if (AlertRepository.alerts.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(
+                                            if (showAllScans) Color(0xFF2563EB) else Color(0xFFE5E7EB),
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable { showAllScans = true }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = if (isKorean)
+                                            "📋 전체 검사 (${AlertRepository.allScans.size})"
+                                        else
+                                            "📋 All Scanned (${AlertRepository.allScans.size})",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = if (showAllScans) Color.White else Color(0xFF374151)
+                                    )
+                                }
+                            }
+
+                            if (AlertRepository.allScans.isNotEmpty()) {
                                 OutlinedButton(
                                     onClick = { AlertRepository.clearAlerts() },
                                     shape = RoundedCornerShape(6.dp)
                                 ) {
-                                    Text(text = if (isKorean) "기록 지우기" else "Clear All", fontSize = 11.sp)
+                                    Text(text = if (isKorean) "기록 지우기" else "Clear", fontSize = 11.sp)
                                 }
                             }
                         }
                     }
 
-                    if (AlertRepository.alerts.isEmpty()) {
+                    if (currentDisplayList.isEmpty()) {
                         item {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
@@ -499,7 +708,11 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                                     Text(text = "🛡️", fontSize = 36.sp)
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Text(
-                                        text = if (isKorean) "감지된 피싱 알림이 없습니다" else "No threats detected yet",
+                                        text = if (!showAllScans) {
+                                            if (isKorean) "감지된 피싱 알림이 없습니다" else "No threats detected yet"
+                                        } else {
+                                            if (isKorean) "아직 수신된 알림이 없습니다" else "No notifications intercepted yet"
+                                        },
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.sp,
                                         color = Color(0xFF374151)
@@ -507,9 +720,9 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
                                         text = if (isKorean)
-                                            "메신저로 의심스러운 메시지가 오면 BridgeGuard가 즉시 위험을 경고합니다. 상단의 시뮬레이터 버튼을 눌러 테스트해보세요."
+                                            "WhatsApp, 카카오톡, SMS로 메시지가 도착하면 BridgeGuard가 실시간으로 안전 여부를 검사합니다. 상단의 시뮬레이터 버튼을 눌러 테스트해보세요."
                                         else
-                                            "When a suspicious message arrives via WhatsApp or KakaoTalk, BridgeGuard alerts you immediately. Tap a simulator button above to test.",
+                                            "BridgeGuard analyzes incoming notifications from WhatsApp, KakaoTalk & SMS in real-time. Use the simulator buttons above to test.",
                                         fontSize = 12.sp,
                                         color = Color(0xFF6B7280),
                                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -518,7 +731,7 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                             }
                         }
                     } else {
-                        items(AlertRepository.alerts) { alert: InterceptedAlert ->
+                        items(currentDisplayList) { alert: InterceptedAlert ->
                             InterceptedAlertItem(
                                 alert = alert,
                                 isKorean = isKorean,
@@ -666,21 +879,33 @@ fun InterceptedAlertItem(
     isKorean: Boolean,
     onDialNumber: (String) -> Unit
 ) {
-    val (appBadgeBg, appBadgeText) = when (alert.packageName) {
-        "com.kakao.talk" -> Color(0xFFFEF3C7) to Color(0xFF92400E)
-        "com.whatsapp" -> Color(0xFFD1FAE5) to Color(0xFF065F46)
+    val isThreat = alert.analysisResult.riskLevel != ScamRiskLevel.SAFE
+
+    val (appBadgeBg, appBadgeText) = when {
+        alert.packageName.startsWith("com.whatsapp") -> Color(0xFFD1FAE5) to Color(0xFF065F46)
+        alert.packageName == "com.kakao.talk" -> Color(0xFFFEF3C7) to Color(0xFF92400E)
         else -> Color(0xFFDBEAFE) to Color(0xFF1E40AF)
+    }
+
+    val (cardBorder, scoreBadgeBg, scoreBadgeText) = when (alert.analysisResult.riskLevel) {
+        ScamRiskLevel.DANGEROUS -> Triple(Color(0xFFFCA5A5), Color(0xFFFEE2E2), Color(0xFFDC2626))
+        ScamRiskLevel.SUSPICIOUS -> Triple(Color(0xFFFCD34D), Color(0xFFFEF3C7), Color(0xFFD97706))
+        ScamRiskLevel.SAFE -> Triple(Color(0xFFA7F3D0), Color(0xFFECFDF5), Color(0xFF059669))
+    }
+
+    val timeFormatted = remember(alert.timestamp) {
+        SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(alert.timestamp))
     }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, Color(0xFFFCA5A5), RoundedCornerShape(12.dp)),
+            .border(1.dp, cardBorder, RoundedCornerShape(12.dp)),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            // Header with App Badge and Risk Score
+            // Header with App Badge, Sender and Risk Score
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -709,18 +934,28 @@ fun InterceptedAlertItem(
                         fontSize = 13.sp,
                         color = Color(0xFF1F2937)
                     )
+
+                    Text(
+                        text = timeFormatted,
+                        fontSize = 10.sp,
+                        color = Color(0xFF9CA3AF)
+                    )
                 }
 
                 Box(
                     modifier = Modifier
-                        .background(Color(0xFFFEE2E2), RoundedCornerShape(6.dp))
+                        .background(scoreBadgeBg, RoundedCornerShape(6.dp))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        text = "${alert.analysisResult.riskScore}/100 Risk",
+                        text = when (alert.analysisResult.riskLevel) {
+                            ScamRiskLevel.DANGEROUS -> "🚨 ${alert.analysisResult.riskScore}/100"
+                            ScamRiskLevel.SUSPICIOUS -> "⚠️ ${alert.analysisResult.riskScore}/100"
+                            ScamRiskLevel.SAFE -> "🟢 0/100 Safe"
+                        },
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp,
-                        color = Color(0xFFDC2626)
+                        color = scoreBadgeText
                     )
                 }
             }
@@ -732,37 +967,55 @@ fun InterceptedAlertItem(
                 text = alert.originalMessage,
                 fontSize = 12.sp,
                 color = Color(0xFF374151),
-                maxLines = 3
+                maxLines = 4
             )
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Primary Threat
-            Text(
-                text = "⚠️ " + (if (isKorean) alert.analysisResult.primaryCategory.displayNameKo else alert.analysisResult.primaryCategory.displayNameEn),
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-                color = Color(0xFFDC2626)
-            )
+            // Primary Threat or Safe Tag
+            if (isThreat) {
+                Text(
+                    text = "⚠️ " + (if (isKorean) alert.analysisResult.primaryCategory.displayNameKo else alert.analysisResult.primaryCategory.displayNameEn),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    color = Color(0xFFDC2626)
+                )
 
-            // Emergency Contacts
-            if (alert.analysisResult.emergencyContacts.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    for (contact in alert.analysisResult.emergencyContacts.take(2)) {
-                        Button(
-                            onClick = { onDialNumber(contact.phoneNumber) },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(6.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
-                        ) {
-                            Text(text = "📞 ${contact.nameEn.split(" ").first()} (${contact.phoneNumber})", fontSize = 10.sp)
+                // First reason
+                alert.analysisResult.reasonsEn.firstOrNull()?.let { reason ->
+                    Text(
+                        text = "• " + (if (isKorean) (alert.analysisResult.reasonsKo.firstOrNull() ?: reason) else reason),
+                        fontSize = 11.sp,
+                        color = Color(0xFFB91C1C)
+                    )
+                }
+
+                // Emergency Contacts
+                if (alert.analysisResult.emergencyContacts.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        for (contact in alert.analysisResult.emergencyContacts.take(2)) {
+                            Button(
+                                onClick = { onDialNumber(contact.phoneNumber) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(6.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
+                            ) {
+                                Text(text = "📞 ${contact.nameEn.split(" ").first()} (${contact.phoneNumber})", fontSize = 10.sp)
+                            }
                         }
                     }
                 }
+            } else {
+                Text(
+                    text = if (isKorean) "✅ 안전한 일상 메시지 - 감지된 위험 없음" else "✅ Safe Message - No Scam Indicators Detected",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp,
+                    color = Color(0xFF059669)
+                )
             }
         }
     }
