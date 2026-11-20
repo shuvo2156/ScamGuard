@@ -1,1 +1,4 @@
-<resources><string name="app_name">BridgeGuard</string></resources>
+<resources>
+    <string name="app_name">BridgeGuard</string>
+    <string name="notification_service_name">BridgeGuard Scam Shield Service</string>
+</resources>
