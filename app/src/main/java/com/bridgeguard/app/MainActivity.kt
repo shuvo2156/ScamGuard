@@ -58,6 +58,7 @@ import com.bridgeguard.app.domain.model.InterceptedAlert
 import com.bridgeguard.app.domain.model.ScamRiskLevel
 import com.bridgeguard.app.domain.repository.AlertRepository
 import com.bridgeguard.app.service.BridgeGuardNotificationListenerService
+import com.bridgeguard.app.ui.TrainingAndQuizScreen
 
 class MainActivity : ComponentActivity() {
 
@@ -204,7 +205,7 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // 3 Tabs: Live Analyzer, Shield Alerts, Engine Self-Test
+        // 4 Tabs: Live Analyzer, Shield Alerts, Scam Training & Quiz, Engine Self-Test
         TabRow(
             selectedTabIndex = selectedTabIndex,
             containerColor = Color.Transparent,
@@ -217,7 +218,7 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                     Text(
                         text = if (isKorean) "메시지 분석" else "Live Analyzer",
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
+                        fontSize = 12.sp
                     )
                 }
             )
@@ -229,7 +230,7 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                     Text(
                         text = if (isKorean) "감지 기록 ($count)" else "Shield Alerts ($count)",
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
+                        fontSize = 12.sp
                     )
                 }
             )
@@ -238,9 +239,20 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                 onClick = { selectedTabIndex = 2 },
                 text = {
                     Text(
+                        text = if (isKorean) "사기 예방 학습" else "Training & Quiz",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
+                    )
+                }
+            )
+            Tab(
+                selected = selectedTabIndex == 3,
+                onClick = { selectedTabIndex = 3 },
+                text = {
+                    Text(
                         text = if (isKorean) "엔진 검증" else "Self-Test",
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
+                        fontSize = 12.sp
                     )
                 }
             )
@@ -523,7 +535,25 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
             }
 
             2 -> {
-                // Tab 2: Engine Self-Test Verification View
+                // Tab 2: Adaptive Scam Awareness Training & Quiz View
+                TrainingAndQuizScreen(
+                    isKorean = isKorean,
+                    onNavigateToAnalyzer = { sampleText ->
+                        inputText = sampleText
+                        analysisResult = engine.analyze(sampleText)
+                        selectedTabIndex = 0
+                    },
+                    onDialNumber = { phone ->
+                        val intent = Intent(Intent.ACTION_DIAL).apply {
+                            data = Uri.parse("tel:$phone")
+                        }
+                        context.startActivity(intent)
+                    }
+                )
+            }
+
+            3 -> {
+                // Tab 3: Engine Self-Test Verification View
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
