@@ -49,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bridgeguard.app.domain.engine.AiScamAnalysisService
 import com.bridgeguard.app.domain.engine.ScamDetectionEngine
 import com.bridgeguard.app.domain.engine.ScamEngineVerifier
 import com.bridgeguard.app.domain.engine.TestCase
@@ -68,6 +70,9 @@ import com.bridgeguard.app.domain.model.ScamRiskLevel
 import com.bridgeguard.app.domain.repository.AlertRepository
 import com.bridgeguard.app.service.BridgeGuardNotificationListenerService
 import com.bridgeguard.app.ui.TrainingAndQuizScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -122,6 +127,12 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
     var verificationSummary by remember {
         mutableStateOf<VerificationSummary?>(ScamEngineVerifier.runAllTests(engine))
     }
+
+    val coroutineScope = rememberCoroutineScope()
+    var geminiApiKey by remember { mutableStateOf(AiScamAnalysisService.getApiKey(context)) }
+    var showAiSettingsDialog by remember { mutableStateOf(false) }
+    var isAiAnalyzing by remember { mutableStateOf(false) }
+    var aiApiKeyInput by remember { mutableStateOf(geminiApiKey) }
 
     // Refresh permission status on resume
     LaunchedEffect(Unit) {
@@ -355,6 +366,7 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                         ) {
                             items(ScamEngineVerifier.testSuite) { testCase: TestCase ->
                                 val chipLabel = when (testCase.id) {
+                                    "TC_IMM_ARC_PHISH" -> "🛂 " + (if (isKorean) "ARC 피싱 링크" else "ARC Phish Link")
                                     "TC_IMM_01" -> "🛂 " + (if (isKorean) "출입국/비자" else "Immigration")
                                     "TC_GOV_01" -> "⚖️ " + (if (isKorean) "검찰/안전계좌" else "Prosecutor")
                                     "TC_JOB_01" -> "💼 " + (if (isKorean) "통장/카드대여" else "Card Rental")
@@ -371,7 +383,7 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                                             analysisResult = engine.analyze(testCase.sampleMessage)
                                         }
                                         .padding(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
+                                    ) {
                                     Text(text = chipLabel, fontSize = 12.sp, color = Color(0xFF1F2937))
                                 }
                             }
@@ -398,11 +410,11 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                         )
                     }
 
-                    // Action Buttons
+                    // Action Buttons (Local Engine + Gemini AI API)
                     item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Button(
                                 onClick = { analysisResult = engine.analyze(inputText) },
@@ -410,7 +422,44 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                                 shape = RoundedCornerShape(8.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
                             ) {
-                                Text(text = if (isKorean) "분석 실행" else "Analyze Risk")
+                                Text(text = if (isKorean) "엔진 분석" else "Analyze", fontSize = 12.sp)
+                            }
+
+                            Button(
+                                onClick = {
+                                    if (geminiApiKey.isNotBlank()) {
+                                        isAiAnalyzing = true
+                                        coroutineScope.launch {
+                                            val aiRes = withContext(Dispatchers.IO) {
+                                                AiScamAnalysisService.analyzeWithGemini(geminiApiKey, inputText)
+                                            }
+                                            isAiAnalyzing = false
+                                            if (aiRes != null) {
+                                                analysisResult = aiRes
+                                            } else {
+                                                analysisResult = engine.analyze(inputText)
+                                            }
+                                        }
+                                    } else {
+                                        showAiSettingsDialog = true
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED))
+                            ) {
+                                Text(
+                                    text = if (isAiAnalyzing) "Analyzing..." else (if (isKorean) "🤖 AI 심층" else "🤖 Gemini AI"),
+                                    fontSize = 11.sp,
+                                    color = Color.White
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = { showAiSettingsDialog = !showAiSettingsDialog },
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(text = "⚙️ Key", fontSize = 11.sp)
                             }
 
                             OutlinedButton(
@@ -420,7 +469,84 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                                 },
                                 shape = RoundedCornerShape(8.dp)
                             ) {
-                                Text(text = if (isKorean) "지우기" else "Clear")
+                                Text(text = if (isKorean) "지우기" else "Clear", fontSize = 11.sp)
+                            }
+                        }
+                    }
+
+                    // Optional AI API Setup Card
+                    if (showAiSettingsDialog) {
+                        item {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFFF5F3FF))
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (isKorean) "🤖 Google Gemini AI 설정" else "🤖 Google Gemini AI API Setup",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            color = Color(0xFF5B21B6)
+                                        )
+                                        Text(
+                                            text = if (geminiApiKey.isNotBlank()) "✅ Connected" else "⚪ No Key",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (geminiApiKey.isNotBlank()) Color(0xFF059669) else Color(0xFF6B7280)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = if (isKorean)
+                                            "BridgeGuard는 자체 초고속 오프라인 탐지 엔진을 내장하고 있습니다. Google AI Studio (aistudio.google.com)에서 무료 Gemini API Key를 발급받아 등록하면 심층 LLM 분석도 가능합니다."
+                                        else
+                                            "BridgeGuard includes built-in offline threat detection. You can also paste a free Gemini API key from Google AI Studio (aistudio.google.com) for deep LLM analysis.",
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF4B5563)
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = aiApiKeyInput,
+                                        onValueChange = { aiApiKeyInput = it },
+                                        label = { Text("Gemini API Key (AIzaSy...)") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = {
+                                                AiScamAnalysisService.setApiKey(context, aiApiKeyInput)
+                                                geminiApiKey = aiApiKeyInput.trim()
+                                                showAiSettingsDialog = false
+                                            },
+                                            shape = RoundedCornerShape(6.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED))
+                                        ) {
+                                            Text(text = if (isKorean) "키 저장" else "Save Key", fontSize = 11.sp)
+                                        }
+
+                                        if (geminiApiKey.isNotBlank()) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    aiApiKeyInput = ""
+                                                    geminiApiKey = ""
+                                                    AiScamAnalysisService.setApiKey(context, "")
+                                                },
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(text = if (isKorean) "삭제" else "Remove", fontSize = 11.sp)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -626,6 +752,31 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3B82F6))
                                     ) {
                                         Text(text = "🔵 SMS Smish APK", fontSize = 10.sp, color = Color.White)
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                // Row 3: ARC Phishing Simulation (Exact user test case)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            BridgeGuardNotificationListenerService.processAndAlert(
+                                                context = context,
+                                                packageName = "com.whatsapp",
+                                                sender = "출입국안내 (ARC)",
+                                                message = "Your ARC card is here. Click to check. https://arc.card.example.com. you have to pay 10000 won",
+                                                engine = engine
+                                            )
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(6.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                                    ) {
+                                        Text(text = "🚨 Simulate ARC Phishing Link (User Case)", fontSize = 10.sp, color = Color.White)
                                     }
                                 }
                             }

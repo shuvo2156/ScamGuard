@@ -290,6 +290,66 @@ class ScamDetectionEngine(
                 mentionsMoney && mentionsVisaContext
             },
 
+            ScamRule(
+                id = "IMM_ARC_PHISHING_LINK",
+                category = ScamCategory.IMMIGRATION_VISA,
+                weight = 45,
+                titleEn = "ARC Card / Visa Delivery Phishing Link",
+                titleKo = "외국인등록증 / 비자 수령 사칭 피싱 링크",
+                explanationEn = "Claims your ARC card or visa is ready/issued and provides an external link. Official ARC cards are issued in person or via registered post, never through web links.",
+                explanationKo = "외국인등록증(ARC)이나 비자가 발급되었다며 외부 링크 접속을 유도합니다. 출입국은 웹 링크로 카드를 배송하거나 확인시키지 않습니다."
+            ) { norm, orig ->
+                val mentionsVisaOrArc = norm.contains("arc") || norm.contains("외국인등록증") ||
+                    norm.contains("alien registration") || norm.contains("체류자격") ||
+                    norm.contains("비자") || norm.contains("visa") || norm.contains("immigration") ||
+                    norm.contains("hikorea") || norm.contains("하이코리아")
+                val hasLinkOrClick = hasUrl(orig) || norm.contains("click to check") ||
+                    norm.contains("click here") || norm.contains("check here") ||
+                    norm.contains("클릭") || norm.contains("확인 링크")
+                mentionsVisaOrArc && hasLinkOrClick
+            },
+
+            ScamRule(
+                id = "IMM_ARC_FEE_PAYMENT_DEMAND",
+                category = ScamCategory.IMMIGRATION_VISA,
+                weight = 45,
+                titleEn = "ARC / Immigration Fee Demand in Message",
+                titleKo = "외국인등록증 / 비자 수수료 송금·결제 요구",
+                explanationEn = "Demands paying money or fees (in won/krw/cash) for ARC card delivery or visa issuance via text. Official fees are never collected via unverified text links.",
+                explanationKo = "외국인등록증 발급이나 비자 처리를 핑계로 문자메시지를 통해 원화(won) 입금이나 결제를 요구합니다."
+            ) { norm, _ ->
+                val mentionsVisaOrArc = norm.contains("arc") || norm.contains("외국인등록증") ||
+                    norm.contains("alien registration") || norm.contains("비자") ||
+                    norm.contains("visa") || norm.contains("immigration") ||
+                    norm.contains("체류")
+                val mentionsPayment = norm.contains("pay") || norm.contains("won") ||
+                    norm.contains("krw") || norm.contains("fee") ||
+                    norm.contains("cost") || norm.contains("deposit") ||
+                    norm.contains("결제") || norm.contains("납부") ||
+                    norm.contains("송금") || norm.contains("입금") ||
+                    norm.contains("원")
+                mentionsVisaOrArc && mentionsPayment
+            },
+
+            ScamRule(
+                id = "GOV_NON_OFFICIAL_DOMAIN_SMISHING",
+                category = ScamCategory.IMMIGRATION_VISA,
+                weight = 50,
+                titleEn = "Fake Government / ARC Unofficial Domain Smishing",
+                titleKo = "공공기관 / 외국인등록증 사칭 비공식 도메인 스미싱",
+                explanationEn = "Mentions ARC, immigration, police, or government services with an unofficial domain. South Korean government websites strictly use '.go.kr'.",
+                explanationKo = "외국인등록증, 출입국, 공공기관을 사칭하면서 공식 정부 도메인(.go.kr)이 아닌 일반 사설 도메인(.com, .net, .xyz 등) 링크를 제공합니다."
+            ) { norm, orig ->
+                val mentionsGovOrArc = norm.contains("arc") || norm.contains("외국인등록증") ||
+                    norm.contains("alien registration") || norm.contains("immigration") ||
+                    norm.contains("출입국") || norm.contains("비자") || norm.contains("visa") ||
+                    norm.contains("police") || norm.contains("경찰") || norm.contains("검찰") ||
+                    norm.contains("prosecutor") || norm.contains("court") || norm.contains("법원")
+                val hasLink = hasUrl(orig)
+                val isOfficialGoKr = orig.contains(".go.kr", ignoreCase = true) || orig.contains(".kr/go/", ignoreCase = true)
+                mentionsGovOrArc && hasLink && !isOfficialGoKr
+            },
+
             // --- LAW ENFORCEMENT & VOICE PHISHING ---
             ScamRule(
                 id = "GOV_PROSECUTOR_POLICE_IMPERSONATION",
@@ -619,11 +679,47 @@ class ScamDetectionEngine(
                     norm.contains("급해서") || norm.contains("통화 안돼") ||
                     norm.contains("급한 일")
                 mentionsMoney && mentionsEmergency
+            },
+
+            ScamRule(
+                id = "GEN_PAYMENT_LINK_SMISHING",
+                category = ScamCategory.GENERAL_SUSPICIOUS,
+                weight = 40,
+                titleEn = "Unsolicited Payment Demand with External Link",
+                titleKo = "외부 링크 접속 및 송금·결제 요구",
+                explanationEn = "Direct demand to pay money or fees accompanied by an external web link.",
+                explanationKo = "문자메시지로 외부 웹 링크와 함께 특정 금액의 송금 또는 결제를 요구합니다."
+            ) { norm, orig ->
+                val mentionsPayment = norm.contains("pay") || norm.contains("have to pay") ||
+                    norm.contains("must pay") || norm.contains("결제") ||
+                    norm.contains("송금") || norm.contains("입금") ||
+                    norm.contains("납부")
+                val mentionsCurrency = norm.contains("won") || norm.contains("krw") ||
+                    norm.contains("원") || norm.contains("$") || norm.contains("usd")
+                val hasLink = hasUrl(orig)
+                mentionsPayment && mentionsCurrency && hasLink
+            },
+
+            ScamRule(
+                id = "GEN_CLICK_TO_VERIFY_CALL_TO_ACTION",
+                category = ScamCategory.GENERAL_SUSPICIOUS,
+                weight = 25,
+                titleEn = "Phishing Call-To-Action Link Hook",
+                titleKo = "클릭 유도형 피싱 링크 문구",
+                explanationEn = "Uses manipulative call-to-action phrases such as 'click to check' or 'tap to verify' with an external link.",
+                explanationKo = "'click to check', '클릭하여 확인' 등 링크 접속을 유도하는 전형적인 피싱 낚시 문구입니다."
+            ) { norm, orig ->
+                val clickHook = norm.contains("click to") || norm.contains("click here") ||
+                    norm.contains("check here") || norm.contains("tap link") ||
+                    norm.contains("클릭") || norm.contains("눌러 확인") ||
+                    norm.contains("접속하여 확인")
+                val hasLink = hasUrl(orig)
+                clickHook && hasLink
             }
         )
 
         private fun hasUrl(text: String): Boolean {
-            val urlPattern = "(?i)\\b(https?://|www\\.)\\S+|\\b[a-zA-Z0-9.-]+\\.(com|net|org|kr|do|top|xyz|cc|app|me|info)\\b".toRegex()
+            val urlPattern = "(?i)\\b(https?://|www\\.)\\S+|\\b[a-zA-Z0-9.-]+\\.(com|net|org|kr|do|top|xyz|cc|app|me|info|site|online|club|vip|live)\\b".toRegex()
             return urlPattern.containsMatchIn(text)
         }
 

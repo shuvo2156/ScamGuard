@@ -78,6 +78,15 @@ object ScamEngineVerifier {
             requiredIndicatorId = "MSG_GIFT_CARD_PIN_REQUEST"
         ),
         TestCase(
+            id = "TC_IMM_ARC_PHISH",
+            nameEn = "ARC Delivery Phishing Link & Fee Demand",
+            nameKo = "외국인등록증 수령 사칭 링크 및 수수료 요구 피싱",
+            sampleMessage = "Your ARC card is here. Click to check. https://arc.card.example.com. you have to pay 10000 won",
+            expectedRiskLevel = ScamRiskLevel.DANGEROUS,
+            expectedCategory = ScamCategory.IMMIGRATION_VISA,
+            requiredIndicatorId = "IMM_ARC_PHISHING_LINK"
+        ),
+        TestCase(
             id = "TC_SAFE_01",
             nameEn = "Legitimate University Campus Study Notice",
             nameKo = "정상적인 대학교 조별 과제 및 도서관 모임 문자",
