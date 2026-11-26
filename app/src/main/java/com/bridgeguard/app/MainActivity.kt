@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -34,8 +36,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -59,6 +63,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bridgeguard.app.domain.engine.AiScamAnalysisService
+import com.bridgeguard.app.domain.dedup.DedupeSelfTest
 import com.bridgeguard.app.domain.engine.ScamDetectionEngine
 import com.bridgeguard.app.domain.engine.ScamEngineVerifier
 import com.bridgeguard.app.domain.engine.TestCase
@@ -71,6 +76,8 @@ import com.bridgeguard.app.domain.model.ScamRiskLevel
 import com.bridgeguard.app.domain.model.VerificationStatus
 import com.bridgeguard.app.domain.repository.AlertRepository
 import com.bridgeguard.app.service.BridgeGuardNotificationListenerService
+import com.bridgeguard.app.ui.ScamCasebookAndLawScreen
+import com.bridgeguard.app.ui.ScamSelfTestScreen
 import com.bridgeguard.app.ui.TrainingAndQuizScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -174,6 +181,10 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
 
     val coroutineScope = rememberCoroutineScope()
     var geminiApiKey by remember { mutableStateOf(AiScamAnalysisService.getApiKey(context)) }
+    var isKeyVerified by remember { mutableStateOf(AiScamAnalysisService.isKeyVerified(context)) }
+    var isVerifyingKey by remember { mutableStateOf(false) }
+    var keyStatusMessage by remember { mutableStateOf<String?>(null) }
+    var geminiErrorMessage by remember { mutableStateOf<String?>(null) }
     var showAiSettingsDialog by remember { mutableStateOf(false) }
     var isAiAnalyzing by remember { mutableStateOf(false) }
     var aiApiKeyInput by remember { mutableStateOf(geminiApiKey) }
@@ -345,9 +356,10 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                 onClick = { selectedTabIndex = 0 },
                 text = {
                     Text(
-                        text = if (isKorean) "메시지 분석" else "Live Analyzer",
+                        text = if (isKorean) "메시지 검사" else "Live Scan",
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp
+                        fontSize = 11.sp,
+                        maxLines = 1
                     )
                 }
             )
@@ -357,9 +369,10 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                 text = {
                     val count = AlertRepository.alerts.size
                     Text(
-                        text = if (isKorean) "감지 기록 ($count)" else "Shield Alerts ($count)",
+                        text = if (isKorean) "차단 ($count)" else "Alerts ($count)",
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp
+                        fontSize = 11.sp,
+                        maxLines = 1
                     )
                 }
             )
@@ -368,9 +381,10 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                 onClick = { selectedTabIndex = 2 },
                 text = {
                     Text(
-                        text = if (isKorean) "사기 예방 학습" else "Training & Quiz",
+                        text = if (isKorean) "사례·법령" else "Casebook",
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp
+                        fontSize = 11.sp,
+                        maxLines = 1
                     )
                 }
             )
@@ -379,9 +393,10 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                 onClick = { selectedTabIndex = 3 },
                 text = {
                     Text(
-                        text = if (isKorean) "엔진 검증" else "Self-Test",
+                        text = if (isKorean) "자가진단 퀴즈" else "Self-Test Quiz",
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp
+                        fontSize = 11.sp,
+                        maxLines = 1
                     )
                 }
             )
@@ -455,7 +470,10 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Button(
-                                onClick = { analysisResult = engine.analyze(inputText) },
+                                onClick = {
+                                    geminiErrorMessage = null
+                                    analysisResult = engine.analyze(inputText)
+                                },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(8.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
@@ -465,21 +483,31 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
 
                             Button(
                                 onClick = {
-                                    if (geminiApiKey.isNotBlank()) {
-                                        isAiAnalyzing = true
-                                        coroutineScope.launch {
-                                            val aiRes = withContext(Dispatchers.IO) {
-                                                AiScamAnalysisService.analyzeWithGemini(geminiApiKey, inputText)
-                                            }
-                                            isAiAnalyzing = false
-                                            if (aiRes != null) {
-                                                analysisResult = aiRes
-                                            } else {
-                                                analysisResult = engine.analyze(inputText)
-                                            }
-                                        }
-                                    } else {
+                                    if (geminiApiKey.isBlank()) {
                                         showAiSettingsDialog = true
+                                        keyStatusMessage = if (isKorean) "먼저 Gemini API 키를 등록하고 검증하세요." else "Please connect a verified Gemini API key first."
+                                        return@Button
+                                    }
+                                    val format = AiScamAnalysisService.checkKeyFormat(geminiApiKey)
+                                    if (!format.first) {
+                                        showAiSettingsDialog = true
+                                        keyStatusMessage = format.second
+                                        return@Button
+                                    }
+                                    isAiAnalyzing = true
+                                    geminiErrorMessage = null
+                                    coroutineScope.launch {
+                                        val aiRes = withContext(Dispatchers.IO) {
+                                            AiScamAnalysisService.analyzeWithGeminiDetailed(geminiApiKey, inputText)
+                                        }
+                                        isAiAnalyzing = false
+                                        if (aiRes.first != null) {
+                                            analysisResult = aiRes.first
+                                            geminiErrorMessage = null
+                                        } else {
+                                            geminiErrorMessage = aiRes.second ?: "Failed to connect to Google Gemini AI."
+                                            analysisResult = engine.analyze(inputText)
+                                        }
                                     }
                                 },
                                 modifier = Modifier.weight(1f),
@@ -504,6 +532,7 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                                 onClick = {
                                     inputText = ""
                                     analysisResult = null
+                                    geminiErrorMessage = null
                                 },
                                 shape = RoundedCornerShape(8.dp)
                             ) {
@@ -532,43 +561,103 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                                             fontSize = 13.sp,
                                             color = Color(0xFF5B21B6)
                                         )
+                                        val statusLabel = when {
+                                            geminiApiKey.isBlank() -> if (isKorean) "⚪ 키 미등록" else "⚪ No Key"
+                                            isKeyVerified -> if (isKorean) "✅ 연결 및 검증 완료" else "✅ Connected & Verified"
+                                            else -> if (isKorean) "❌ 미검증 / 잘못된 키" else "❌ Unverified / Invalid Key"
+                                        }
+                                        val statusCol = when {
+                                            geminiApiKey.isBlank() -> Color(0xFF6B7280)
+                                            isKeyVerified -> Color(0xFF059669)
+                                            else -> Color(0xFFDC2626)
+                                        }
                                         Text(
-                                            text = if (geminiApiKey.isNotBlank()) "✅ Connected" else "⚪ No Key",
+                                            text = statusLabel,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (geminiApiKey.isNotBlank()) Color(0xFF059669) else Color(0xFF6B7280)
+                                            color = statusCol
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
                                         text = if (isKorean)
-                                            "BridgeGuard는 자체 초고속 오프라인 탐지 엔진을 내장하고 있습니다. Google AI Studio (aistudio.google.com)에서 무료 Gemini API Key를 발급받아 등록하면 심층 LLM 분석도 가능합니다. 메시지는 사용자가 버튼을 누를 때만 전송됩니다."
+                                            "BridgeGuard는 자체 초고속 오프라인 탐지 엔진을 내장하고 있습니다. Google AI Studio (aistudio.google.com)에서 무료 Gemini API Key를 발급받아 등록하면 심층 LLM 분석도 가능합니다. 등록 시 Google AI Studio와 실시간 검증을 거치며 유효한 키('AIzaSy'로 시작하는 39자리)만 연결됩니다."
                                         else
-                                            "BridgeGuard includes built-in offline threat detection. You can also paste a free Gemini API key from Google AI Studio (aistudio.google.com) for deep LLM analysis. Messages are only sent when you tap the button.",
+                                            "BridgeGuard includes built-in offline threat detection. You can also paste a free Gemini API key from Google AI Studio (aistudio.google.com) for deep LLM analysis. Keys must start with 'AIzaSy' and are validated live with Google AI Studio before connecting.",
                                         fontSize = 11.sp,
                                         color = Color(0xFF4B5563)
                                     )
                                     Spacer(modifier = Modifier.height(8.dp))
                                     OutlinedTextField(
                                         value = aiApiKeyInput,
-                                        onValueChange = { aiApiKeyInput = it },
-                                        label = { Text("Gemini API Key (AIzaSy...)") },
+                                        onValueChange = {
+                                            aiApiKeyInput = it
+                                            keyStatusMessage = null
+                                        },
+                                        label = { Text("Gemini API Key (starts with AIzaSy...)") },
                                         modifier = Modifier.fillMaxWidth(),
                                         singleLine = true,
                                         shape = RoundedCornerShape(8.dp)
                                     )
+
+                                    keyStatusMessage?.let { msg ->
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = msg,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (isKeyVerified && !isVerifyingKey) Color(0xFF059669) else Color(0xFFDC2626)
+                                        )
+                                    }
+
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(
                                             onClick = {
-                                                AiScamAnalysisService.setApiKey(context, aiApiKeyInput)
-                                                geminiApiKey = aiApiKeyInput.trim()
-                                                showAiSettingsDialog = false
+                                                if (aiApiKeyInput.isBlank()) {
+                                                    keyStatusMessage = if (isKorean) "API 키를 입력해주세요." else "Please enter an API key."
+                                                    return@Button
+                                                }
+                                                val format = AiScamAnalysisService.checkKeyFormat(aiApiKeyInput)
+                                                if (!format.first) {
+                                                    keyStatusMessage = format.second
+                                                    isKeyVerified = false
+                                                    return@Button
+                                                }
+                                                isVerifyingKey = true
+                                                keyStatusMessage = if (isKorean) "Google AI Studio와 검증 중..." else "Verifying with Google AI Studio..."
+                                                coroutineScope.launch {
+                                                    val res = withContext(Dispatchers.IO) {
+                                                        AiScamAnalysisService.validateApiKeyLive(aiApiKeyInput)
+                                                    }
+                                                    isVerifyingKey = false
+                                                    keyStatusMessage = res.second
+                                                    if (res.first) {
+                                                        AiScamAnalysisService.setApiKey(context, aiApiKeyInput)
+                                                        AiScamAnalysisService.setKeyVerified(context, true)
+                                                        geminiApiKey = aiApiKeyInput.trim()
+                                                        isKeyVerified = true
+                                                    } else {
+                                                        isKeyVerified = false
+                                                        AiScamAnalysisService.setKeyVerified(context, false)
+                                                    }
+                                                }
                                             },
+                                            enabled = !isVerifyingKey,
                                             shape = RoundedCornerShape(6.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED))
                                         ) {
-                                            Text(text = if (isKorean) "키 저장" else "Save Key", fontSize = 11.sp)
+                                            if (isVerifyingKey) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(12.dp),
+                                                    color = Color.White,
+                                                    strokeWidth = 2.dp
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(text = if (isKorean) "검증 중..." else "Verifying...", fontSize = 11.sp)
+                                            } else {
+                                                Text(text = if (isKorean) "검증 및 연결" else "Verify & Connect", fontSize = 11.sp)
+                                            }
                                         }
 
                                         if (geminiApiKey.isNotBlank()) {
@@ -576,13 +665,54 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                                                 onClick = {
                                                     aiApiKeyInput = ""
                                                     geminiApiKey = ""
+                                                    isKeyVerified = false
+                                                    keyStatusMessage = null
                                                     AiScamAnalysisService.setApiKey(context, "")
+                                                    AiScamAnalysisService.setKeyVerified(context, false)
                                                 },
                                                 shape = RoundedCornerShape(6.dp)
                                             ) {
                                                 Text(text = if (isKorean) "삭제" else "Remove", fontSize = 11.sp)
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Warning banner if Gemini AI failed
+                    geminiErrorMessage?.let { errMsg ->
+                        item {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(8.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF2F2))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(text = "⚠️", fontSize = 16.sp)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (isKorean) "Gemini AI 연결 실패 (오프라인 실드 엔진 결과 표시)" else "Gemini AI Connection Note (Offline Shield Active)",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF991B1B)
+                                        )
+                                        Text(
+                                            text = errMsg,
+                                            fontSize = 11.sp,
+                                            color = Color(0xFFB91C1C)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { geminiErrorMessage = null },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Text(text = "✕", fontSize = 12.sp, color = Color(0xFF991B1B))
                                     }
                                 }
                             }
@@ -780,6 +910,12 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                                         data = Uri.parse("tel:$phone")
                                     }
                                     context.startActivity(intent)
+                                },
+                                onOpenUrl = { url ->
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(intent)
                                 }
                             )
                         }
@@ -788,8 +924,8 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
             }
 
             2 -> {
-                // Tab 2: Adaptive Scam Awareness Training & Quiz View
-                TrainingAndQuizScreen(
+                // Tab 2: Scam Casebook & Korean Law Guide View
+                ScamCasebookAndLawScreen(
                     isKorean = isKorean,
                     onNavigateToAnalyzer = { sampleText ->
                         inputText = sampleText
@@ -801,123 +937,31 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
                             data = Uri.parse("tel:$phone")
                         }
                         context.startActivity(intent)
+                    },
+                    onNavigateToQuiz = {
+                        selectedTabIndex = 3
                     }
                 )
             }
 
             3 -> {
-                // Tab 3: Engine Self-Test Verification View
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    item {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White)
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text(
-                                    text = if (isKorean) "엔진 규칙 테스트 리포트" else "Engine Rule Verification Suite",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF111827)
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = if (isKorean)
-                                        "정상(legitimate), 의심(suspicious), 사기(scam), 판단보류(uncertain) 및 오탐(false positive) 시나리오를 자동 검증합니다."
-                                    else
-                                        "Automatically verifies legitimate, suspicious, scam, uncertain, and false-positive scenarios.",
-                                    fontSize = 12.sp,
-                                    color = Color(0xFF6B7280)
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-
-                                verificationSummary?.let { summary ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = if (isKorean)
-                                                "통과: ${summary.passedCount} / ${summary.totalTests}"
-                                            else
-                                                "Score: ${summary.passedCount} / ${summary.totalTests} Passed",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 16.sp,
-                                            color = if (summary.allPassed) Color(0xFF059669) else Color(0xFFDC2626)
-                                        )
-                                        Button(
-                                            onClick = {
-                                                verificationSummary = ScamEngineVerifier.runAllTests(engine)
-                                            },
-                                            shape = RoundedCornerShape(8.dp)
-                                        ) {
-                                            Text(text = if (isKorean) "테스트 재실행" else "Re-run Suite")
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                // Tab 3: Interactive Scam Knowledge Self-Test Quiz & Engine Diagnostics View
+                ScamSelfTestScreen(
+                    isKorean = isKorean,
+                    engine = engine,
+                    verificationSummary = verificationSummary,
+                    onRerunVerification = {
+                        verificationSummary = ScamEngineVerifier.runAllTests(engine)
+                    },
+                    onNavigateToAnalyzer = { sampleText ->
+                        inputText = sampleText
+                        analysisResult = engine.analyze(sampleText)
+                        selectedTabIndex = 0
+                    },
+                    onSwitchToCasebook = {
+                        selectedTabIndex = 2
                     }
-
-                    verificationSummary?.let { summary ->
-                        items(summary.results) { testResult ->
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                colors = CardDefaults.cardColors(containerColor = Color.White)
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = if (isKorean) testResult.testCase.nameKo else testResult.testCase.nameEn,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 14.sp,
-                                            color = Color(0xFF1F2937),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = if (testResult.passed) "PASSED" else "FAILED",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            color = if (testResult.passed) Color(0xFF059669) else Color(0xFFDC2626)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = testResult.testCase.sampleMessage,
-                                        fontSize = 12.sp,
-                                        color = Color(0xFF4B5563)
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "Classification: ${testResult.actualResult.classification.titleEn} | " +
-                                            "Risk: ${testResult.actualResult.riskLevel.titleEn} (${testResult.actualResult.riskScore}/100) | " +
-                                            "Category: ${testResult.actualResult.primaryCategory.displayNameEn}",
-                                        fontSize = 11.sp,
-                                        color = Color(0xFF6B7280)
-                                    )
-                                    testResult.failureReason?.let { reason ->
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = "⚠ $reason",
-                                            fontSize = 11.sp,
-                                            color = Color(0xFFB91C1C)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                )
             }
         }
     }
@@ -927,7 +971,8 @@ fun BridgeGuardMainScreen(engine: ScamDetectionEngine) {
 fun InterceptedAlertItem(
     alert: InterceptedAlert,
     isKorean: Boolean,
-    onDialNumber: (String) -> Unit
+    onDialNumber: (String) -> Unit,
+    onOpenUrl: (String) -> Unit = {}
 ) {
     val result = alert.analysisResult
     val isThreat = result.classification == MessageClassification.SCAM ||
@@ -1051,6 +1096,38 @@ fun InterceptedAlertItem(
                         fontSize = 11.sp,
                         color = Color(0xFFB91C1C)
                     )
+                }
+
+                // Official Reference Portal Button for Intercepted Threat
+                result.officialVerification?.let { v ->
+                    if (v.officialPortalUrl.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFFEFF6FF), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isKorean) "🏛️ 정식 공식 포털: ${v.authorityNameKo.split(" ").first()}" else "🏛️ Authentic Portal: ${v.authorityNameEn.split(" ").first()}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF1E40AF),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (isKorean) "공식 사이트 확인 ↗" else "Verify Official Site ↗",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF2563EB),
+                                modifier = Modifier
+                                    .clickable { onOpenUrl(v.officialPortalUrl) }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
 
                 // Emergency Contacts
@@ -1246,31 +1323,139 @@ fun AnalysisResultCard(
                 }
             }
 
-            // G. Official Verification
+            // G. Official Verification & Reference Report
             result.officialVerification?.let { v ->
                 if (v.status != VerificationStatus.NOT_APPLICABLE) {
-                    ResultSectionTitle(if (isKorean) "🔎 공식 출처 확인" else "🔎 Official Verification")
-                    Text(
-                        text = if (isKorean) v.sourceNameKo else v.sourceNameEn,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                        color = Color(0xFF1E40AF)
-                    )
-                    v.sourceUrl?.let { url ->
+                    ResultSectionTitle(if (isKorean) "🔎 공식 출처 확인 및 피해 예방 레퍼런스" else "🔎 Official Verification & Prevention Reference")
+
+                    val badgeColor = when (v.status) {
+                        VerificationStatus.NON_OFFICIAL_DOMAIN -> Color(0xFFDC2626)
+                        VerificationStatus.OFFICIAL_DOMAIN_MATCH -> Color(0xFF059669)
+                        VerificationStatus.UNVERIFIED_DOMAIN -> Color(0xFFD97706)
+                        else -> Color(0xFF2563EB)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .background(badgeColor.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
+                            .border(1.dp, badgeColor.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
                         Text(
-                            text = url,
+                            text = if (isKorean) v.sourceNameKo else v.sourceNameEn,
+                            fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
-                            color = Color(0xFF2563EB),
-                            modifier = Modifier
-                                .padding(vertical = 2.dp)
-                                .clickable { onOpenUrl(url) }
+                            color = badgeColor
                         )
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
+
+                    // If a fake or unverified link is in the message, display warning
+                    if (v.status != VerificationStatus.OFFICIAL_DOMAIN_MATCH && v.sourceUrl != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF2F2))
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = if (isKorean) "⚠️ 메시지 내 의심 웹 링크" else "⚠️ Suspected Phishing Link in Message",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF991B1B)
+                                )
+                                Text(
+                                    text = v.sourceUrl,
+                                    fontSize = 11.sp,
+                                    color = Color(0xFFDC2626)
+                                )
+                                Text(
+                                    text = if (isKorean)
+                                        "비공식 사칭 도메인입니다. 악성코드 감염 또는 개인정보 탈취 위험이 있으므로 절대 링크를 누르거나 정보를 입력하지 마세요."
+                                    else
+                                        "Unauthorized domain. High risk of malware or credential theft. Do NOT tap this link or enter personal details.",
+                                    fontSize = 10.sp,
+                                    color = Color(0xFFB91C1C)
+                                )
+                            }
+                        }
+                    }
+
+                    // Authentic Official Authority Reference Card
+                    if (v.officialPortalUrl.isNotBlank() || v.authorityNameEn.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF))
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (isKorean) "🏛️ 정식 공식 기관 레퍼런스" else "🏛️ Authentic Official Reference",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF1E40AF)
+                                    )
+                                    if (v.officialHelpline.isNotBlank()) {
+                                        Text(
+                                            text = "📞 ${v.officialHelpline}",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF2563EB),
+                                            modifier = Modifier.clickable {
+                                                onDialNumber(v.officialHelpline.split("/").first().trim())
+                                            }
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = if (isKorean) v.authorityNameKo else v.authorityNameEn,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF1E3A8A)
+                                )
+
+                                if (v.officialReferenceNoticeEn.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = if (isKorean) v.officialReferenceNoticeKo else v.officialReferenceNoticeEn,
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF1E40AF)
+                                    )
+                                }
+
+                                if (v.officialPortalUrl.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Button(
+                                        onClick = { onOpenUrl(v.officialPortalUrl) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = if (isKorean)
+                                                "🌐 ${v.authorityNameKo.split(" ").first()} 공식 포털 직접 확인하기"
+                                            else
+                                                "🌐 Verify on Official Portal (${v.officialPortalUrl.removePrefix("https://")})",
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = if (isKorean) v.summaryKo else v.summaryEn,
                         fontSize = 11.sp,
-                        color = Color(0xFF6B7280)
+                        color = Color(0xFF4B5563)
                     )
                 }
             }

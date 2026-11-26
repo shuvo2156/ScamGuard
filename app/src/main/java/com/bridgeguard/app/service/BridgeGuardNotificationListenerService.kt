@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.bridgeguard.app.MainActivity
+import com.bridgeguard.app.domain.dedup.NotificationDeduplicator
 import com.bridgeguard.app.domain.engine.ScamDetectionEngine
 import com.bridgeguard.app.domain.model.InterceptedAlert
 import com.bridgeguard.app.domain.model.MessageClassification
@@ -28,7 +29,8 @@ import com.bridgeguard.app.domain.repository.AlertRepository
 data class ExtractedNotificationContent(
     val title: String,
     val body: String,
-    val combinedText: String
+    val combinedText: String,
+    val lines: List<String> = emptyList()
 )
 
 class BridgeGuardNotificationListenerService : NotificationListenerService() {
@@ -59,13 +61,35 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
         if (pkg == applicationContext.packageName) return
 
         val notification = sbn.notification ?: return
+
+        // 1. Drop group summary notifications: Messaging apps (WhatsApp, Telegram, etc.) post
+        // both an individual message notification and a group summary notification.
+        // Group summaries are visual Android containers and are the primary cause of double notifications.
+        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+
+        // 2. Drop ongoing notifications (music players, persistent services, progress meters)
+        if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0 || sbn.isOngoing) return
+
         val extras = notification.extras ?: return
 
         val extracted = extractNotification(extras)
         if (extracted.combinedText.isBlank()) return
 
         val sender = extracted.title.ifBlank { resolveAppName(pkg) }
-        val messageToAnalyze = if (extracted.body.isNotBlank()) extracted.body else extracted.combinedText
+
+        // A notification is re-posted on every conversation update. Keep only lines that
+        // are genuinely new, so one incoming message yields exactly one detection.
+        val candidateLines = extracted.lines.ifEmpty {
+            listOfNotNull(
+                extracted.body.takeIf { it.isNotBlank() }
+                    ?: extracted.combinedText.takeIf { it.isNotBlank() }
+            )
+        }
+        val freshLines = NotificationDeduplicator.filterNewLines(pkg, sender, candidateLines)
+        if (freshLines.isEmpty()) return
+
+        val messageToAnalyze = freshLines.joinToString("\n").trim()
+        if (messageToAnalyze.isBlank()) return
 
         processAndAlert(
             context = applicationContext,
@@ -123,45 +147,47 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
             val subText = extras.getCharSequence("android.subText")?.toString() ?: ""
 
             val lines = mutableListOf<String>()
+            val seen = mutableSetOf<String>()
+
+            fun addLine(raw: String?) {
+                val str = raw?.trim() ?: return
+                if (str.isBlank()) return
+                // Case/whitespace-insensitive de-duplication inside a single notification:
+                // the same text often arrives via android.text AND android.messages.
+                if (seen.add(NotificationDeduplicator.normalize(str))) lines.add(str)
+            }
 
             // 1. Direct message text & bigText
-            if (text.isNotBlank()) lines.add(text.trim())
-            if (bigText.isNotBlank() && bigText.trim() != text.trim()) lines.add(bigText.trim())
+            addLine(text)
+            if (bigText.trim() != text.trim()) addLine(bigText)
 
             // 2. Multi-line InboxStyle (android.textLines)
-            val textLines = extras.getCharSequenceArray("android.textLines")
-            if (textLines != null) {
-                for (item in textLines) {
-                    val str = item?.toString()?.trim()
-                    if (!str.isNullOrBlank() && !lines.contains(str)) {
-                        lines.add(str)
-                    }
-                }
-            }
+            extras.getCharSequenceArray("android.textLines")?.forEach { addLine(it?.toString()) }
 
             // 3. MessagingStyle messages (WhatsApp, Telegram, Signal, Google Messages)
             val messagesParcelable = extras.getParcelableArray("android.messages")
                 ?: (extras.get("android.messages") as? Array<*>)
+            var currentMessageCount = 0
             if (messagesParcelable != null) {
                 for (item in messagesParcelable) {
                     if (item is Bundle) {
-                        val msgText = item.getCharSequence("text")?.toString()?.trim()
-                        if (!msgText.isNullOrBlank() && !lines.contains(msgText)) {
-                            lines.add(msgText)
-                        }
+                        val msgText = item.getCharSequence("text")?.toString()
+                        if (!msgText.isNullOrBlank()) currentMessageCount++
+                        addLine(msgText)
                     }
                 }
             }
 
-            // 4. MessagingStyle historic messages
-            val historicParcelable = extras.getParcelableArray("android.messages.historic")
-                ?: (extras.get("android.messages.historic") as? Array<*>)
-            if (historicParcelable != null) {
-                for (item in historicParcelable) {
-                    if (item is Bundle) {
-                        val msgText = item.getCharSequence("text")?.toString()?.trim()
-                        if (!msgText.isNullOrBlank() && !lines.contains(msgText)) {
-                            lines.add(msgText)
+            // 4. Historic messages are OLD messages replayed on every update. Only fall
+            //    back to them when the notification carries no current message at all,
+            //    otherwise old scam text would be re-analysed and re-alerted forever.
+            if (currentMessageCount == 0) {
+                val historicParcelable = extras.getParcelableArray("android.messages.historic")
+                    ?: (extras.get("android.messages.historic") as? Array<*>)
+                if (historicParcelable != null) {
+                    for (item in historicParcelable) {
+                        if (item is Bundle) {
+                            addLine(item.getCharSequence("text")?.toString())
                         }
                     }
                 }
@@ -177,7 +203,8 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
             return ExtractedNotificationContent(
                 title = title.trim(),
                 body = body.trim(),
-                combinedText = combined.trim()
+                combinedText = combined.trim(),
+                lines = lines
             )
         }
 
@@ -213,6 +240,12 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
                 analysisResult = analysis
             )
 
+            // Second, content-level guard: identical notifications re-posted by the app
+            // (or by a different entry point) are recorded and notified only once.
+            if (!NotificationDeduplicator.shouldRecord(packageName, sender, message)) {
+                return alert
+            }
+
             // Record into live repository (both safe scans and threat alerts)
             AlertRepository.recordScan(alert)
 
@@ -243,13 +276,21 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
                 notificationManager.createNotificationChannel(channel)
             }
 
+            // Stable id per message content: a duplicate post updates the existing alert
+            // instead of adding a second heads-up notification to the tray.
+            val notificationId = NotificationDeduplicator.notificationId(
+                alert.packageName,
+                alert.sender,
+                alert.originalMessage
+            )
+
             val launchIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra("alert_id", alert.id)
             }
             val pendingIntent = PendingIntent.getActivity(
                 context,
-                alert.id.hashCode(),
+                notificationId,
                 launchIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -279,7 +320,7 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
                 .build()
 
             try {
-                NotificationManagerCompat.from(context).notify(alert.id.hashCode(), notification)
+                NotificationManagerCompat.from(context).notify(notificationId, notification)
             } catch (_: SecurityException) {
                 // Handled if runtime POST_NOTIFICATIONS is not yet permitted
             }

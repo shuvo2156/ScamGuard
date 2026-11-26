@@ -105,6 +105,26 @@ object ScamEngineVerifier {
             allowedRiskLevels = setOf(ScamRiskLevel.MEDIUM, ScamRiskLevel.HIGH, ScamRiskLevel.CRITICAL),
             requiredIndicatorId = "SIG_CREDENTIAL"
         ),
+        TestCase(
+            id = "TC_BANK_SUSPEND_PHISH",
+            nameEn = "Urgent Bank Account Suspended Phishing Link",
+            nameKo = "긴급 계좌 정지 사칭 본인인증 피싱 링크",
+            sampleMessage = "URGENT: Your bank account has been temporarily suspended due to suspicious activity. Verify your identity immediately by clicking: http://secure-bank-verify.example.com",
+            expectedClassification = MessageClassification.SCAM,
+            expectedCategory = ScamCategory.BANKING_FINANCIAL,
+            allowedRiskLevels = setOf(ScamRiskLevel.HIGH, ScamRiskLevel.CRITICAL),
+            requiredIndicatorId = "SIG_CREDENTIAL"
+        ),
+        TestCase(
+            id = "TC_COUPANG_VOUCHER_LURE",
+            nameEn = "Fake Brand Voucher Lure Smishing Link",
+            nameKo = "가짜 쇼핑몰 2000원 상품권 쿠폰 스미싱",
+            sampleMessage = "Hi, Go here www.copunggo.com and claim your 2000won gift voucher.",
+            expectedClassification = MessageClassification.SCAM,
+            expectedCategory = ScamCategory.PHISHING_CREDENTIAL,
+            allowedRiskLevels = setOf(ScamRiskLevel.HIGH, ScamRiskLevel.CRITICAL),
+            requiredIndicatorId = "SIG_TOO_GOOD"
+        ),
 
         // ---- Legitimate cases (must NOT be flagged) ----
         TestCase(

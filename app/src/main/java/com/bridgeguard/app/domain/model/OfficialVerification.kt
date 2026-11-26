@@ -15,7 +15,13 @@ data class OfficialVerification(
     val sourceUrl: String?,
     val summaryEn: String,
     val summaryKo: String,
-    val liveVerificationPerformed: Boolean
+    val liveVerificationPerformed: Boolean,
+    val authorityNameEn: String = "",
+    val authorityNameKo: String = "",
+    val officialPortalUrl: String = "",
+    val officialReferenceNoticeEn: String = "",
+    val officialReferenceNoticeKo: String = "",
+    val officialHelpline: String = ""
 )
 
 enum class VerificationStatus {

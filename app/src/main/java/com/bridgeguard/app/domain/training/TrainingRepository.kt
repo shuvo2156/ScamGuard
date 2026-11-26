@@ -390,6 +390,58 @@ object TrainingRepository {
             explanationKo = "정답입니다! 한국 법원은 현금 수거책을 보이스피싱 공범으로 엄벌하고 있습니다. '몰랐다'는 변명은 통하지 않으며, 실형 선고 및 출국 후 한국 재입국이 영구 금지될 수 있습니다.",
             legalRiskNoteEn = "Criminal Act Article 347 (Fraud & Aiding Fraudulent Crimes)",
             legalRiskNoteKo = "형법 제347조(사기) 및 제32조(종범/방조범)"
+        ),
+
+        QuizQuestion(
+            id = "Q_BANK_SUSPEND_PHISH",
+            category = ScamCategory.BANKING_FINANCIAL,
+            questionEn = "You receive: 'URGENT: Your bank account has been temporarily suspended due to suspicious activity. Verify your identity immediately by clicking: http://secure-bank-verify.example.com'. How should you handle this?",
+            questionKo = "'[긴급] 이상 거래로 고객님의 은행 계좌가 일시 정지되었습니다. 즉시 아래 링크를 눌러 본인인증을 완료하세요: http://secure-bank-verify.example.com' 문자를 받았습니다. 어떻게 대응해야 할까요?",
+            messageSnippet = "URGENT: Your bank account has been temporarily suspended due to suspicious activity. Verify your identity immediately by clicking: http://secure-bank-verify.example.com",
+            sourceChannel = "SMS / Messenger",
+            optionsEn = listOf(
+                "A) Click immediately and type your online banking ID, password, and OTP to restore access.",
+                "B) 100% Scam! Real Korean banks never send unverified HTTP links demanding immediate identity verification. Log in directly on your bank's official app.",
+                "C) Reply asking the bank manager to call your dorm room.",
+                "D) Forward the message to fellow international students to warn them."
+            ),
+            optionsKo = listOf(
+                "A) 계좌 정지를 막기 위해 즉시 링크를 클릭하고 은행 아이디와 비밀번호, OTP를 입력한다.",
+                "B) 100% 피싱 사기! 대한민국의 공인 은행은 문자 링크로 긴급 본인인증을 요구하지 않는다. 공식 은행 앱으로 직접 확인한다.",
+                "C) 은행 담당자에게 전화해 달라는 답장 문자를 보낸다.",
+                "D) 링크가 안전한지 확인하기 위해 동기 유학생들에게 링크를 전달한다."
+            ),
+            correctIndex = 1,
+            explanationEn = "Correct! Korean banks and the Financial Supervisory Service NEVER send urgent SMS links demanding personal credentials or identity verification. If you receive such a link, it is a phishing site designed to steal your credentials.",
+            explanationKo = "정답입니다! 대한민국 은행과 금융감독원은 문자메시지 링크를 통해 계좌 인증이나 비밀번호 입력을 절대 요구하지 않습니다. 의심스러운 링크는 절대 누르지 마시고 공식 은행 앱에서 직접 계좌 상태를 확인하세요.",
+            legalRiskNoteEn = "Special Act on Prevention of Loss Caused by Telecommunications-based Financial Fraud",
+            legalRiskNoteKo = "전기통신금융사기 피해 방지 및 피해금 환급에 관한 특별법 및 전자금융거래법"
+        ),
+
+        QuizQuestion(
+            id = "Q_VOUCHER_LURE",
+            category = ScamCategory.PHISHING_CREDENTIAL,
+            questionEn = "You get a text: 'Hi, Go here www.copunggo.com and claim your 2000won gift voucher.' Why is this a smishing trap?",
+            questionKo = "'안녕하세요, www.copunggo.com 에 접속하여 2000원 상품권 바우처를 수령하세요.'라는 문자를 받았습니다. 왜 위험한 스미싱 함정일까요?",
+            messageSnippet = "Hi, Go here www.copunggo.com and claim your 2000won gift voucher.",
+            sourceChannel = "SMS / KakaoTalk",
+            optionsEn = listOf(
+                "A) It is safe because Coupang often uses domains like copunggo.com for small coupons.",
+                "B) Typo-squatting Phishing! Scammers forge brand names (copunggo instead of coupang.com) with small rewards to lure victims into entering personal data or installing malware.",
+                "C) You only risk losing 2,000 KRW, so clicking is harmless.",
+                "D) It is an official welfare grant from the Korean government."
+            ),
+            optionsKo = listOf(
+                "A) 쿠팡은 원래 소액 이벤트용으로 copunggo.com 같은 도메인을 사용하므로 안전하다.",
+                "B) 유사 도메인 피싱! 사기범들은 쿠팡을 사칭한 가짜 도메인(copunggo)과 소액 쿠폰을 미끼로 개인정보를 탈취하거나 악성코드를 심는다.",
+                "C) 2,000원은 소액이므로 링크를 눌러도 큰 피해가 없다.",
+                "D) 한국 정부가 외국인 유학생에게 지급하는 공식 복지 지원금이다."
+            ),
+            correctIndex = 1,
+            explanationEn = "Correct! Scammers create fake lookalike domains imitating popular platforms like Coupang. They use low-value gift vouchers as bait to harvest phone numbers and credentials. Legitimate coupons only exist inside the official Coupang app or at coupang.com.",
+            explanationKo = "정답입니다! 유명 쇼핑몰(쿠팡)의 이름을 교묘하게 바꾼 가짜 도메인(copunggo)을 사용해 소액 상품권을 미끼로 던지는 전형적인 스미싱입니다. 쿠팡의 공식 도메인은 coupang.com이며, 외부 링크 바우처는 사기입니다.",
+            legalRiskNoteEn = "Act on Promotion of Information and Communications Network Utilization (Article 48)",
+            legalRiskNoteKo = "정보통신망 이용촉진 및 정보보호 등에 관한 법률 제48조(악성프로그램 전달 금지)"
         )
     )
 

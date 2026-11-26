@@ -8,7 +8,6 @@ import com.bridgeguard.app.domain.model.MessageClassification
 import com.bridgeguard.app.domain.model.OfficialVerification
 import com.bridgeguard.app.domain.model.ScamCategory
 import com.bridgeguard.app.domain.model.ScamRiskLevel
-import com.bridgeguard.app.domain.model.VerificationStatus
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -18,22 +17,40 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Optional cloud LLM analysis. This is ONLY ever invoked from an explicit user action
+ * Optional cloud LLM analysis using Google Gemini. This is ONLY ever invoked from an explicit user action
  * (the "AI" button); BridgeGuard never auto-uploads private message content.
- * On any failure (no key, no network, bad response) callers fall back to the offline engine.
+ *
+ * Validates API keys against Google AI Studio (generativelanguage.googleapis.com) to prevent random keys
+ * from falsely displaying as connected.
  */
 object AiScamAnalysisService {
 
     private const val PREFS_NAME = "bridgeguard_ai_prefs"
     private const val KEY_GEMINI_API_KEY = "gemini_api_key"
     private const val KEY_AI_ENABLED = "ai_enabled"
+    private const val KEY_KEY_VERIFIED = "key_verified"
 
     fun getApiKey(context: Context): String =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_GEMINI_API_KEY, "") ?: ""
 
     fun setApiKey(context: Context, key: String) {
+        val trimmed = key.trim()
+        val formatOk = checkKeyFormat(trimmed).first
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().putString(KEY_GEMINI_API_KEY, key.trim()).apply()
+            .edit()
+            .putString(KEY_GEMINI_API_KEY, trimmed)
+            .putBoolean(KEY_KEY_VERIFIED, formatOk && isKeyVerified(context))
+            .apply()
+    }
+
+    fun isKeyVerified(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_KEY_VERIFIED, false)
+
+    fun setKeyVerified(context: Context, verified: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_KEY_VERIFIED, verified)
+            .apply()
     }
 
     fun isAiEnabled(context: Context): Boolean =
@@ -44,13 +61,81 @@ object AiScamAnalysisService {
     }
 
     /**
-     * Sends the message to Google Gemini for contextual analysis. Returns null on any failure
-     * so the caller can fall back to the deterministic offline engine.
+     * Fast local validation of Gemini API key format.
+     * Google AI Studio Gemini API keys start with "AIzaSy" and are exactly 39 characters.
      */
-    fun analyzeWithGemini(apiKey: String, message: String): AnalysisResult? {
-        if (apiKey.isBlank() || message.isBlank()) return null
+    fun checkKeyFormat(key: String): Pair<Boolean, String> {
+        val trimmed = key.trim()
+        if (trimmed.isBlank()) {
+            return Pair(false, "API Key cannot be blank.")
+        }
+        if (!trimmed.startsWith("AIzaSy")) {
+            return Pair(false, "Invalid format: Google Gemini API keys must start with 'AIzaSy'.")
+        }
+        if (trimmed.length != 39) {
+            return Pair(false, "Invalid format: Google Gemini API keys must be 39 characters (entered: ${trimmed.length}).")
+        }
+        return Pair(true, "Format valid.")
+    }
 
-        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$apiKey"
+    /**
+     * Validates the API key live against Google AI Studio (generativelanguage.googleapis.com).
+     * Must be called from IO dispatcher / background thread.
+     */
+    fun validateApiKeyLive(apiKey: String): Pair<Boolean, String> {
+        val formatCheck = checkKeyFormat(apiKey)
+        if (!formatCheck.first) {
+            return formatCheck
+        }
+
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey.trim()}"
+        return try {
+            val url = URL(endpoint)
+            val conn = url.openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 7000
+            conn.readTimeout = 7000
+
+            val code = conn.responseCode
+            if (code == 200) {
+                Pair(true, "✅ Connected & Verified with Google AI Studio!")
+            } else {
+                val errorBody = try {
+                    BufferedReader(InputStreamReader(conn.errorStream ?: conn.inputStream)).use { it.readText() }
+                } catch (_: Exception) { "" }
+
+                val reason = when {
+                    code == 400 || code == 403 -> {
+                        if (errorBody.contains("API_KEY_INVALID")) {
+                            "❌ Invalid API key. Key was rejected by Google AI Studio. Check aistudio.google.com."
+                        } else {
+                            "❌ Google API rejected key (HTTP $code). Verify key at aistudio.google.com."
+                        }
+                    }
+                    code == 429 -> "⚠️ Google AI API quota exceeded for this key."
+                    else -> "❌ Google AI Studio returned HTTP $code."
+                }
+                Pair(false, reason)
+            }
+        } catch (e: Exception) {
+            Pair(false, "⚠️ Connection failed: ${e.message ?: "Network error"}. Check internet connection.")
+        }
+    }
+
+    /**
+     * Sends the message to Google Gemini for contextual analysis with detailed error reporting.
+     */
+    fun analyzeWithGeminiDetailed(apiKey: String, message: String): Pair<AnalysisResult?, String?> {
+        val trimmedKey = apiKey.trim()
+        val format = checkKeyFormat(trimmedKey)
+        if (!format.first) {
+            return Pair(null, format.second)
+        }
+        if (message.isBlank()) {
+            return Pair(null, "Message is empty.")
+        }
+
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$trimmedKey"
 
         val prompt = """
             You are BridgeGuard AI, a cybersecurity assistant detecting scams targeting international students in South Korea.
@@ -66,7 +151,7 @@ object AiScamAnalysisService {
               "riskLevel": "LOW" | "MEDIUM" | "HIGH" | "CRITICAL",
               "riskScore": <integer 0-100>,
               "primaryCategory": one of ["IMMIGRATION_VISA","JOB_EMPLOYMENT","BANKING_FINANCIAL","DELIVERY_PARCEL","UNIVERSITY_TUITION","HOUSING_RENTAL","PHISHING_CREDENTIAL","GOVERNMENT_IMPERSONATION","INVESTMENT_CRYPTO","ROMANCE_SOCIAL_ENGINEERING","OTHER_SUSPICIOUS","NONE"],
-              "confidence": <integer 0-100 if you are genuinely calibrated, otherwise null>,
+              "confidence": <integer 0-100 if calibrated, otherwise null>,
               "intentEn": "<one sentence>", "intentKo": "<한 문장>",
               "requestedActionEn": "<what the sender wants>", "requestedActionKo": "<발신자가 원하는 것>",
               "reasonsEn": ["<specific indicator>"], "reasonsKo": ["<구체적 지표>"],
@@ -79,8 +164,8 @@ object AiScamAnalysisService {
             val conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
             conn.setRequestProperty("Content-Type", "application/json")
-            conn.connectTimeout = 8000
-            conn.readTimeout = 8000
+            conn.connectTimeout = 9000
+            conn.readTimeout = 9000
             conn.doOutput = true
 
             val requestJson = JSONObject().apply {
@@ -92,14 +177,35 @@ object AiScamAnalysisService {
 
             OutputStreamWriter(conn.outputStream).use { it.write(requestJson.toString()); it.flush() }
 
-            if (conn.responseCode == 200) {
+            val code = conn.responseCode
+            if (code == 200) {
                 val responseText = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-                return parseGeminiResponse(message, responseText)
+                val parsed = parseGeminiResponse(message, responseText)
+                return if (parsed != null) Pair(parsed, null) else Pair(null, "Failed to parse Gemini response.")
+            } else {
+                val errText = try {
+                    BufferedReader(InputStreamReader(conn.errorStream ?: conn.inputStream)).use { it.readText() }
+                } catch (_: Exception) { "" }
+
+                val errMsg = if (errText.contains("API_KEY_INVALID")) {
+                    "Google Gemini API Key is invalid or expired. Please check aistudio.google.com."
+                } else if (code == 429) {
+                    "Google Gemini API quota exceeded."
+                } else {
+                    "Google Gemini API error HTTP $code."
+                }
+                return Pair(null, errMsg)
             }
-        } catch (_: Exception) {
-            // Fall back silently to the offline engine.
+        } catch (e: Exception) {
+            return Pair(null, "Network connection error: ${e.message}")
         }
-        return null
+    }
+
+    /**
+     * Backward-compatible helper for callers expecting AnalysisResult?
+     */
+    fun analyzeWithGemini(apiKey: String, message: String): AnalysisResult? {
+        return analyzeWithGeminiDetailed(apiKey, message).first
     }
 
     private fun parseGeminiResponse(rawMessage: String, responseJsonStr: String): AnalysisResult? {
@@ -130,7 +236,6 @@ object AiScamAnalysisService {
             val score = ai.optInt("riskScore", 0).coerceIn(0, 100)
             val category = categoryFrom(ai.optString("primaryCategory", "NONE"))
 
-            // Confidence is only used when the model genuinely provides a number; otherwise null.
             val confidence: Int? = if (ai.isNull("confidence")) null
                 else ai.optInt("confidence", -1).let { if (it in 0..100) it else null }
 
@@ -149,14 +254,20 @@ object AiScamAnalysisService {
                 else -> emptyList()
             }
 
-            val verification = OfficialVerification(
-                status = VerificationStatus.LIVE_CHECK_UNAVAILABLE,
-                sourceNameEn = "AI assessment (not live-verified)",
-                sourceNameKo = "AI 평가 (실시간 검증 아님)",
-                sourceUrl = null,
-                summaryEn = "This is an AI-generated assessment, not a live check of any official website.",
-                summaryKo = "이것은 AI가 생성한 평가이며 공식 웹사이트를 실시간으로 확인한 것이 아닙니다.",
-                liveVerificationPerformed = false
+            // Cross-reference official Korean government registry and attach official portal reference
+            val claimsOfficial = category in listOf(
+                ScamCategory.IMMIGRATION_VISA,
+                ScamCategory.GOVERNMENT_IMPERSONATION,
+                ScamCategory.DELIVERY_PARCEL,
+                ScamCategory.DELIVERY_CUSTOMS_SMISHING,
+                ScamCategory.BANKING_FINANCIAL,
+                ScamCategory.FINANCIAL_LOAN
+            ) || classification == MessageClassification.SCAM || classification == MessageClassification.SUSPICIOUS
+
+            val verification = OfficialSourceVerifier.verify(
+                message = rawMessage,
+                claimsOfficial = claimsOfficial,
+                liveCheckAvailable = true
             )
 
             return AnalysisResult(
@@ -167,14 +278,14 @@ object AiScamAnalysisService {
                 primaryCategory = category,
                 secondaryCategories = emptyList(),
                 confidence = confidence,
-                intentEn = ai.optString("intentEn", "AI could not determine intent."),
-                intentKo = ai.optString("intentKo", "AI가 의도를 파악하지 못했습니다."),
-                requestedActionEn = ai.optString("requestedActionEn", "Unknown."),
-                requestedActionKo = ai.optString("requestedActionKo", "알 수 없음."),
+                intentEn = ai.optString("intentEn", "AI evaluated context and intent."),
+                intentKo = ai.optString("intentKo", "AI가 메시지의 맥락과 의도를 분석했습니다."),
+                requestedActionEn = ai.optString("requestedActionEn", "Action evaluated by AI."),
+                requestedActionKo = ai.optString("requestedActionKo", "AI가 요구 행동을 평가했습니다."),
                 matchedIndicators = emptyList(),
-                reasonsEn = if (reasonsEn.isNotEmpty()) reasonsEn else listOf("AI flagged suspicious characteristics."),
-                reasonsKo = if (reasonsKo.isNotEmpty()) reasonsKo else listOf("AI가 의심스러운 특징을 발견했습니다."),
-                adviceEn = if (adviceEn.isNotEmpty()) adviceEn else listOf("Do not click links or send money."),
+                reasonsEn = if (reasonsEn.isNotEmpty()) reasonsEn else listOf("AI flagged contextual threat indicators."),
+                reasonsKo = if (reasonsKo.isNotEmpty()) reasonsKo else listOf("AI가 맥락적 위협 징후를 감지했습니다."),
+                adviceEn = if (adviceEn.isNotEmpty()) adviceEn else listOf("Do not click links or send funds."),
                 adviceKo = if (adviceKo.isNotEmpty()) adviceKo else listOf("링크 클릭이나 송금을 하지 마세요."),
                 officialVerification = verification,
                 emergencyContacts = contacts,

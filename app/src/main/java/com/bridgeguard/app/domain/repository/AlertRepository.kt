@@ -18,7 +18,21 @@ object AlertRepository {
     var lastScannedApp by mutableStateOf<String?>(null)
     var lastScannedTime by mutableStateOf<Long?>(null)
 
+    @Synchronized
     fun recordScan(alert: InterceptedAlert) {
+        // Content deduplication: If identical notification content was already recorded
+        // from the same app & sender within the last 60 seconds, suppress duplicate insertion.
+        val normMsg = alert.originalMessage.trim().lowercase().replace(Regex("\\s+"), " ")
+        val isDuplicate = allScans.any { existing ->
+            existing.packageName == alert.packageName &&
+            existing.sender == alert.sender &&
+            existing.originalMessage.trim().lowercase().replace(Regex("\\s+"), " ") == normMsg &&
+            Math.abs(alert.timestamp - existing.timestamp) < 60_000L
+        }
+        if (isDuplicate) {
+            return
+        }
+
         totalScannedCount++
         lastScannedApp = alert.appName
         lastScannedTime = alert.timestamp

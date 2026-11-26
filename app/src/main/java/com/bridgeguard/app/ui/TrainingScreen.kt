@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -38,12 +39,342 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bridgeguard.app.domain.dedup.DedupeSelfTest
+import com.bridgeguard.app.domain.engine.ScamDetectionEngine
+import com.bridgeguard.app.domain.engine.VerificationSummary
 import com.bridgeguard.app.domain.model.ScamCategory
 import com.bridgeguard.app.domain.training.GoldenTimeStep
 import com.bridgeguard.app.domain.training.KnowledgeArticle
 import com.bridgeguard.app.domain.training.QuizQuestion
 import com.bridgeguard.app.domain.training.ScamScenarioFlashcard
 import com.bridgeguard.app.domain.training.TrainingRepository
+
+@Composable
+fun ScamCasebookAndLawScreen(
+    isKorean: Boolean,
+    onNavigateToAnalyzer: (String) -> Unit,
+    onDialNumber: (String) -> Unit,
+    onNavigateToQuiz: () -> Unit
+) {
+    var subTabIndex by remember { mutableStateOf(0) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onNavigateToQuiz() },
+            shape = RoundedCornerShape(10.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isKorean) "🎯 사기 판별 실력 자가진단 퀴즈" else "🎯 Test Your Knowledge with the Self-Test Quiz",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = Color(0xFF1D4ED8)
+                    )
+                    Text(
+                        text = if (isKorean) "실제 수신 메시지 판별 문제 풀고 점수 확인하기 (${TrainingRepository.quizQuestions.size}문항)" else "Take the ${TrainingRepository.quizQuestions.size}-question quiz to evaluate your scam awareness",
+                        fontSize = 11.sp,
+                        color = Color(0xFF3B82F6)
+                    )
+                }
+                Button(
+                    onClick = onNavigateToQuiz,
+                    shape = RoundedCornerShape(6.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(text = if (isKorean) "퀴즈 시작" else "Start Quiz", fontSize = 11.sp)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Sub-navigation bar
+        TabRow(
+            selectedTabIndex = subTabIndex,
+            containerColor = Color.Transparent,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Tab(
+                selected = subTabIndex == 0,
+                onClick = { subTabIndex = 0 },
+                text = {
+                    Text(
+                        text = if (isKorean) "📖 사례집 (${TrainingRepository.scenarios.size})" else "📖 Casebook (${TrainingRepository.scenarios.size})",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
+                    )
+                }
+            )
+            Tab(
+                selected = subTabIndex == 1,
+                onClick = { subTabIndex = 1 },
+                text = {
+                    Text(
+                        text = if (isKorean) "⚖️ 법령 & 긴급대응" else "⚖️ Law & Golden Hour",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
+                    )
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        when (subTabIndex) {
+            0 -> ScamCasebookView(
+                isKorean = isKorean,
+                onNavigateToAnalyzer = onNavigateToAnalyzer,
+                onDialNumber = onDialNumber
+            )
+            1 -> KoreanLawAndGoldenHourView(
+                isKorean = isKorean,
+                onDialNumber = onDialNumber
+            )
+        }
+    }
+}
+
+@Composable
+fun ScamSelfTestScreen(
+    isKorean: Boolean,
+    engine: ScamDetectionEngine,
+    verificationSummary: VerificationSummary?,
+    onRerunVerification: () -> Unit,
+    onNavigateToAnalyzer: (String) -> Unit,
+    onSwitchToCasebook: () -> Unit
+) {
+    var subTabIndex by remember { mutableStateOf(0) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        TabRow(
+            selectedTabIndex = subTabIndex,
+            containerColor = Color.Transparent,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Tab(
+                selected = subTabIndex == 0,
+                onClick = { subTabIndex = 0 },
+                text = {
+                    Text(
+                        text = if (isKorean) "🎓 실전 자가진단 퀴즈 (${TrainingRepository.quizQuestions.size}문항)" else "🎓 Knowledge Quiz (${TrainingRepository.quizQuestions.size} Qs)",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
+                    )
+                }
+            )
+            Tab(
+                selected = subTabIndex == 1,
+                onClick = { subTabIndex = 1 },
+                text = {
+                    Text(
+                        text = if (isKorean) "🛠️ 엔진 규칙 검증" else "🛠️ Engine Diagnostics",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
+                    )
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        when (subTabIndex) {
+            0 -> InteractiveQuizView(
+                isKorean = isKorean,
+                onNavigateToAnalyzer = onNavigateToAnalyzer,
+                onSwitchToCasebook = onSwitchToCasebook
+            )
+            1 -> EngineDiagnosticsView(
+                isKorean = isKorean,
+                engine = engine,
+                verificationSummary = verificationSummary,
+                onRerunVerification = onRerunVerification
+            )
+        }
+    }
+}
+
+@Composable
+fun EngineDiagnosticsView(
+    isKorean: Boolean,
+    engine: ScamDetectionEngine,
+    verificationSummary: VerificationSummary?,
+    onRerunVerification: () -> Unit
+) {
+    val dedupeResults = remember { DedupeSelfTest.run() }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = if (isKorean) "엔진 규칙 테스트 리포트 (개발자 진단)" else "Engine Rule Verification Suite",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF111827)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (isKorean)
+                            "출입국, 보이스피싱, 불법알바, 택배, 계좌 정지, 쿠폰 스미싱 및 정상 시나리오를 자동 검증합니다."
+                        else
+                            "Automatically verifies legitimate, suspicious, scam, banking, coupon smishing, and false-positive scenarios.",
+                        fontSize = 12.sp,
+                        color = Color(0xFF6B7280)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    verificationSummary?.let { summary ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isKorean)
+                                    "통과: ${summary.passedCount} / ${summary.totalTests}"
+                                else
+                                    "Score: ${summary.passedCount} / ${summary.totalTests} Passed",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = if (summary.allPassed) Color(0xFF059669) else Color(0xFFDC2626)
+                            )
+                            Button(
+                                onClick = onRerunVerification,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(text = if (isKorean) "테스트 재실행" else "Re-run Suite")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = if (isKorean) "중복 알림 방지 검증" else "Duplicate Notification Guard",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF111827)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (isKorean)
+                            "같은 알림이 여러 번 게시되어도 한 번만 감지·알림됩니다."
+                        else
+                            "A notification re-posted many times is detected and alerted only once.",
+                        fontSize = 12.sp,
+                        color = Color(0xFF6B7280)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    dedupeResults.forEach { check ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (check.passed) "✅" else "❌",
+                                fontSize = 12.sp
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isKorean) check.nameKo else check.nameEn,
+                                fontSize = 12.sp,
+                                color = Color(0xFF1F2937),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (check.passed) "PASS" else "FAIL",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (check.passed) Color(0xFF059669) else Color(0xFFDC2626)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        verificationSummary?.let { summary ->
+            items(summary.results) { testResult ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isKorean) testResult.testCase.nameKo else testResult.testCase.nameEn,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = Color(0xFF1F2937),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (testResult.passed) "PASSED" else "FAILED",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = if (testResult.passed) Color(0xFF059669) else Color(0xFFDC2626)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = testResult.testCase.sampleMessage,
+                            fontSize = 12.sp,
+                            color = Color(0xFF4B5563)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Classification: ${testResult.actualResult.classification.titleEn} | " +
+                                "Risk: ${testResult.actualResult.riskLevel.titleEn} (${testResult.actualResult.riskScore}/100) | " +
+                                "Category: ${testResult.actualResult.primaryCategory.displayNameEn}",
+                            fontSize = 11.sp,
+                            color = Color(0xFF6B7280)
+                        )
+                        testResult.failureReason?.let { reason ->
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "⚠ $reason",
+                                fontSize = 11.sp,
+                                color = Color(0xFFB91C1C)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun TrainingAndQuizScreen(

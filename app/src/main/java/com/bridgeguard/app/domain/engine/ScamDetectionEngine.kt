@@ -70,34 +70,45 @@ class ScamDetectionEngine(
         val topicInvestment = any(norm, "investment", "invest", "crypto", "cryptocurrency", "bitcoin", "비트코인", "코인",
             "투자", "재테크", "trading", "etf", "guaranteed return")
         val topicRomance = any(norm, "romance", "dating", "연애", "데이트", "girlfriend", "boyfriend", "lonely", "stranger")
-        val topicMessenger = any(norm, "gift card", "giftcard", "기프트카드", "기프트 카드", "상품권", "broken screen",
-            "screen cracked", "액정", "폰 액정", "핀번호", "핀 번호", "pin number", "엄마 나", "아빠 나", "mom my",
+        val topicMessenger = any(norm, "gift card", "giftcard", "기프트카드", "기프트 카드", "상품권", "gift voucher",
+            "voucher", "broken screen", "screen cracked", "액정", "폰 액정", "핀번호", "핀 번호", "pin number", "엄마 나", "아빠 나", "mom my",
             "dad my", "phone is broken", "i broke my phone")
+        val topicVoucher = any(norm, "voucher", "gift voucher", "coupon", "쿠폰", "상품권", "gift card",
+            "giftcard", "기프트카드", "기프트 카드", "무료 증정", "이벤트 당첨", "경품", "무료 쿠폰", "claim your",
+            "claim voucher", "reward", "당첨", "giveaway", "2000won", "free gift")
+        val topicBrand = any(norm, "coupang", "쿠팡", "copung", "copunggo", "naver", "네이버", "kakao",
+            "카카오", "baemin", "배민", "gmarket", "11st", "amazon", "apple")
 
         // ---- Risk-bearing signals ----
         val threat = any(norm, "강제출국", "출국명령", "체포", "구속영장", "체포영장", "정지", "말소", "취소", "무효",
             "동결", "압류", "범죄", "자금세탁", "대포통장", "형사", "deport", "deportation", "deported", "arrest",
-            "arrest warrant", "suspended", "revoked", "cancelled", "canceled", "invalid", "laundering", "frozen",
-            "seize", "criminal investigation", "prosecut")
+            "arrest warrant", "suspended", "temporarily suspended", "account suspended", "revoked", "cancelled", "canceled", "invalid", "laundering", "frozen",
+            "seize", "criminal investigation", "prosecut", "suspicious activity", "unusual activity", "unauthorized access",
+            "security alert", "locked", "account locked", "blocked", "restricted", "계좌정지", "이용제한", "거래정지", "이상거래", "부정사용", "보안경고")
         val moneyRequest = requestForMoney(norm)
         val credentialRequest = requestForCredentials(norm)
         val accountRental = any(norm, "통장 대여", "통장 임대", "체크카드 대여", "계좌 대여", "계좌 양도", "명의 대여",
             "rent account", "rent bank card", "rent your", "card rental", "현금 수거", "수거책", "전달책", "cash courier")
         val tooGood = any(norm, "고수익", "고액", "당일 지급", "쉬운 돈", "보장", "위험 없음", "high pay", "high paying",
             "easy money", "guaranteed", "no experience", "no visa", "daily pay", "daily income", "risk-free",
-            "guaranteed return", "double your", "백만", "100만", "50만", "million won")
+            "guaranteed return", "double your", "백만", "100만", "50만", "million won", "gift voucher",
+            "free voucher", "claim your", "claim 2000won", "voucher", "coupon", "쿠폰", "상품권", "무료 쿠폰",
+            "무료 증정", "이벤트 당첨", "giveaway", "free prize", "free gift")
         val secrecy = any(norm, "비밀", "알리지 마", "발설", "전화 끊지 마", "끊지 마", "아무에게도", "do not tell",
             "don't tell", "keep this secret", "do not hang up", "don't hang up", "confidential", "between us")
         val urgency = any(norm, "즉시", "긴급", "2시간 이내", "당일", "서둘러", "빨리", "마감", "urgent", "immediately",
             "within 2 hours", "asap", "right now", "hurry", "limited time", "today by", "24 hours", "17시까지")
-        val clickCta = any(norm, "click to", "click here", "check here", "tap link", "클릭", "눌러", "접속하여", "link below", "링크 확인")
+        val clickCta = any(norm, "click to", "click here", "check here", "tap link", "클릭", "눌러", "접속하여",
+            "link below", "링크 확인", "by clicking", "clicking:", "click:", "go here", "visit", "here:",
+            "tap here", "claim your", "claim at", "check at", "claim here", "바로가기", "접속", "확인하기", "수령하기")
         val impersonation = any(norm, "출입국관리사무소", "출입국", "법무부", "검찰", "검찰청", "지검", "중앙지검",
             "대검찰청", "수사관", "경찰", "금융감독원", "금감원", "정부", "은행",
             "대학교", "세관", "국세청", "우체국", "immigration office", "korea immigration", "prosecutor",
             "prosecution office", "district prosecutor", "police", "government", "ministry of justice",
-            "financial supervisory", "customs", "tax office", "national police agency")
+            "financial supervisory", "customs", "tax office", "national police agency", "bank", "banking", "coupang", "쿠팡", "copung")
 
-        val nonOfficialWithClaim = hasAnyUrl && !hasOfficialUrl && (impersonation || topicImmigration || topicGov || topicDelivery || topicBanking)
+        val nonOfficialWithClaim = hasAnyUrl && !hasOfficialUrl &&
+            (impersonation || topicImmigration || topicGov || topicDelivery || topicBanking || topicBrand || topicVoucher || tooGood || threat || credentialRequest)
 
         // ---- Score (severity signal, not a probability) ----
         var score = 0
@@ -125,8 +136,9 @@ class ScamDetectionEngine(
             deceptionLink = hasSuspiciousUrl || nonOfficialWithClaim,
             impersonation = impersonation,
             urgency = urgency,
-            topicSensitive = topicImmigration || topicGov || topicDelivery || topicBanking,
-            hasAnyUrl = hasAnyUrl
+            topicSensitive = topicImmigration || topicGov || topicDelivery || topicBanking || topicBrand,
+            hasAnyUrl = hasAnyUrl,
+            voucherLure = topicVoucher
         )
 
         val risk = riskFor(score, classification)
@@ -143,7 +155,9 @@ class ScamDetectionEngine(
             topicInvestment = topicInvestment,
             topicRomance = topicRomance,
             topicMessenger = topicMessenger,
-            topicBanking = topicBanking
+            topicBanking = topicBanking,
+            topicVoucher = topicVoucher,
+            topicBrand = topicBrand
         )
 
         // ---- Evidence (only real signals, each with a bilingual explanation) ----
@@ -207,20 +221,21 @@ class ScamDetectionEngine(
         impersonation: Boolean,
         urgency: Boolean,
         topicSensitive: Boolean,
-        hasAnyUrl: Boolean
+        hasAnyUrl: Boolean,
+        voucherLure: Boolean = false
     ): MessageClassification {
-        // 1. Asking for OTP / password / ID photo / card PIN is a hallmark of phishing.
+        // 1. Asking for OTP / password / ID photo / card PIN / identity verification is a hallmark of phishing.
         if (credentialRequest) return MessageClassification.SCAM
         // 2. Renting/buying a bank account or acting as a cash courier is always a crime.
         if (accountRental) return MessageClassification.SCAM
         // 3. A money demand combined with pressure (link, threat, impersonation, urgency, secrecy).
         if (moneyRequest && (deceptionLink || threat || impersonation || urgency || secrecy)) return MessageClassification.SCAM
-        // 4. Threats combined with authority or a demand.
-        if (threat && (impersonation || moneyRequest || urgency)) return MessageClassification.SCAM
-        // 5. Deceptive link tied to a sensitive/official topic.
-        if (deceptionLink && (topicSensitive || impersonation)) return MessageClassification.SCAM
-        // 6. Too-good-to-be-true offer tied to money or a link.
-        if (tooGood && (moneyRequest || deceptionLink || accountRental)) return MessageClassification.SCAM
+        // 4. Threats combined with authority, demand, urgency, or an unverified link.
+        if (threat && (impersonation || moneyRequest || urgency || deceptionLink || hasAnyUrl)) return MessageClassification.SCAM
+        // 5. Deceptive link tied to a sensitive/official topic, brand, or voucher lure.
+        if (deceptionLink && (topicSensitive || impersonation || tooGood || voucherLure || threat)) return MessageClassification.SCAM
+        // 6. Too-good-to-be-true offer tied to money, an external link, or voucher.
+        if (tooGood && (moneyRequest || deceptionLink || accountRental || hasAnyUrl || voucherLure)) return MessageClassification.SCAM
         // 7. A single weak signal — not enough for a confident scam verdict.
         if (moneyRequest || threat || tooGood || secrecy) return MessageClassification.SUSPICIOUS
         // 8. A bare link with no context — cannot decide.
@@ -250,7 +265,9 @@ class ScamDetectionEngine(
         topicInvestment: Boolean,
         topicRomance: Boolean,
         topicMessenger: Boolean,
-        topicBanking: Boolean
+        topicBanking: Boolean,
+        topicVoucher: Boolean = false,
+        topicBrand: Boolean = false
     ): ScamCategory {
         if (classification == MessageClassification.LEGITIMATE) return ScamCategory.NONE
         return when {
@@ -258,13 +275,14 @@ class ScamDetectionEngine(
             topicImmigration -> ScamCategory.IMMIGRATION_VISA
             topicGov -> ScamCategory.GOVERNMENT_IMPERSONATION
             topicDelivery -> ScamCategory.DELIVERY_PARCEL
-            topicMessenger -> ScamCategory.MESSENGER_PHISHING
+            topicBanking -> ScamCategory.BANKING_FINANCIAL
             credentialRequest -> ScamCategory.PHISHING_CREDENTIAL
+            topicVoucher || topicBrand -> ScamCategory.PHISHING_CREDENTIAL
+            topicMessenger -> ScamCategory.MESSENGER_PHISHING
             topicInvestment -> ScamCategory.INVESTMENT_CRYPTO
             topicRomance -> ScamCategory.ROMANCE_SOCIAL_ENGINEERING
             topicHousing -> ScamCategory.HOUSING_RENTAL
             topicTuition -> ScamCategory.UNIVERSITY_TUITION
-            topicBanking -> ScamCategory.BANKING_FINANCIAL
             else -> ScamCategory.OTHER_SUSPICIOUS
         }
     }
@@ -386,7 +404,10 @@ class ScamDetectionEngine(
         return any(norm, "verification code", "6-digit", "6 digit", "6자리", "one-time password", "otp",
             "password", "비밀번호", "pin number", "핀번호", "핀 번호", "보안카드", "security code", "cvc", "cvv",
             "card number", "카드번호", "인증번호", "인증 번호", "send me the code", "forward the code",
-            "photo of your id", "picture of your id", "id card photo", "사진 찍어", "사진 보내", "신분증 사진")
+            "photo of your id", "picture of your id", "id card photo", "사진 찍어", "사진 보내", "신분증 사진",
+            "verify your identity", "verify identity", "identity verification", "verify your account",
+            "confirm your identity", "confirm identity", "authenticate your account", "본인인증", "계좌 인증",
+            "본인 확인", "신원 확인", "인증하기", "본인확인", "verify immediately")
     }
 
     private fun adviceFor(category: ScamCategory, classification: MessageClassification, en: Boolean): List<String> {
