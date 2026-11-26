@@ -42,6 +42,60 @@ enum class ScamCategory(
         descriptionEn = "Unrealistic low-interest loans or subsidies demanding upfront processing deposits.",
         descriptionKo = "정부 지원 저금리 대출을 빙자하여 보증료나 선입금을 요구하는 금융 사기입니다."
     ),
+    JOB_EMPLOYMENT(
+        displayNameEn = "Job & Employment Scam",
+        displayNameKo = "구인·취업 사기",
+        descriptionEn = "Fake job offers, upfront fees, or work that makes you an accomplice.",
+        descriptionKo = "거짓 채용 제안, 선입금 요구, 또는 범죄 공범이 되는 일자리 사기입니다."
+    ),
+    BANKING_FINANCIAL(
+        displayNameEn = "Banking & Financial Scam",
+        displayNameKo = "금융·은행 사기",
+        descriptionEn = "Fake bank alerts, account verification, or unauthorized financial requests.",
+        descriptionKo = "가짜 은행 알림, 계좌 인증 요구, 무단 금융 요청 등 금융 사기입니다."
+    ),
+    DELIVERY_PARCEL(
+        displayNameEn = "Delivery & Parcel Scam",
+        displayNameKo = "택배·배송 사기",
+        descriptionEn = "Fake delivery failures or redelivery/customs fees with suspicious links.",
+        descriptionKo = "배송 실패나 재배송·통관 수수료를 사칭하여 의심스러운 링크를 보내는 사기입니다."
+    ),
+    UNIVERSITY_TUITION(
+        displayNameEn = "University & Tuition Scam",
+        displayNameKo = "대학·등록금 사기",
+        descriptionEn = "Fake tuition, scholarship, or enrollment payment requests.",
+        descriptionKo = "등록금, 장학금, 등록 절차를 사칭한 결제 요구 사기입니다."
+    ),
+    HOUSING_RENTAL(
+        displayNameEn = "Housing & Rental Scam",
+        displayNameKo = "주거·임대 사기",
+        descriptionEn = "Fake listings, deposit demands, or identity/document requests for housing.",
+        descriptionKo = "가짜 매물, 보증금 요구, 주거 관련 신분·서류 요구 사기입니다."
+    ),
+    PHISHING_CREDENTIAL(
+        displayNameEn = "Phishing & Credential Theft",
+        displayNameKo = "피싱·인증정보 탈취",
+        descriptionEn = "Requests for OTPs, passwords, verification codes, or ID document photos.",
+        descriptionKo = "OTP, 비밀번호, 인증번호, 신분증 사진 등을 요구하는 피싱 사기입니다."
+    ),
+    INVESTMENT_CRYPTO(
+        displayNameEn = "Investment & Cryptocurrency Scam",
+        displayNameKo = "투자·암호화폐 사기",
+        descriptionEn = "Guaranteed returns, fake trading platforms, or crypto deposit schemes.",
+        descriptionKo = "확정 수익, 가짜 거래소, 암호화폐 예치 유도 등 투자 사기입니다."
+    ),
+    ROMANCE_SOCIAL_ENGINEERING(
+        displayNameEn = "Romance & Social Engineering",
+        displayNameKo = "로맨스·사회공학 사기",
+        descriptionEn = "Building a fake relationship or trust to extract money or information.",
+        descriptionKo = "가짜 관계나 신뢰를 쌓아 돈이나 정보를 뜯어내는 사기입니다."
+    ),
+    OTHER_SUSPICIOUS(
+        displayNameEn = "Other Suspicious Activity",
+        displayNameKo = "기타 의심 활동",
+        descriptionEn = "Suspicious activity that does not fit a more specific category.",
+        descriptionKo = "더 구체적인 범주에 맞지 않는 기타 의심스러운 활동입니다."
+    ),
     GENERAL_SUSPICIOUS(
         displayNameEn = "General Suspicious Pattern",
         displayNameKo = "일반 의심 패턴",

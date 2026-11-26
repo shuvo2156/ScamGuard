@@ -5,7 +5,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.bridgeguard.app.domain.model.InterceptedAlert
-import com.bridgeguard.app.domain.model.ScamRiskLevel
+import com.bridgeguard.app.domain.model.MessageClassification
 
 object AlertRepository {
     // Threats only (SUSPICIOUS and DANGEROUS)
@@ -30,7 +30,9 @@ object AlertRepository {
         }
 
         // If it's a threat, also record in alerts
-        if (alert.analysisResult.riskLevel != ScamRiskLevel.SAFE) {
+        if (alert.analysisResult.classification == MessageClassification.SCAM ||
+            alert.analysisResult.classification == MessageClassification.SUSPICIOUS
+        ) {
             alerts.add(0, alert)
             if (alerts.size > 100) {
                 alerts.removeAt(alerts.size - 1)

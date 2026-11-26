@@ -2,730 +2,538 @@ package com.bridgeguard.app.domain.engine
 
 import com.bridgeguard.app.domain.model.AnalysisResult
 import com.bridgeguard.app.domain.model.EmergencyContact
+import com.bridgeguard.app.domain.model.EngineSource
+import com.bridgeguard.app.domain.model.MessageClassification
+import com.bridgeguard.app.domain.model.OfficialVerification
 import com.bridgeguard.app.domain.model.ScamCategory
 import com.bridgeguard.app.domain.model.ScamIndicator
 import com.bridgeguard.app.domain.model.ScamRiskLevel
 import java.util.Locale
 
+/**
+ * Contextual, explainable scam analysis.
+ *
+ * Unlike a keyword counter, this engine first extracts *signals* (what the sender wants, how
+ * they pressure the reader, whether a link is trustworthy) and then decides a verdict from the
+ * *combination* of signals. Mentioning a topic such as ARC, visa, immigration or a bank is NOT
+ * itself a risk signal — only requests, threats, credential asks and deceptive links are.
+ *
+ * The offline engine deliberately returns `confidence = null`: it has no calibrated probability
+ * and must never fabricate one.
+ */
 class ScamDetectionEngine(
-    private val rules: List<ScamRule> = defaultRules
+    private val liveCheckAvailable: Boolean = false
 ) {
 
     fun analyze(message: String): AnalysisResult {
         val trimmed = message.trim()
         if (trimmed.isBlank()) {
-            return AnalysisResult(
-                rawMessage = message,
-                riskLevel = ScamRiskLevel.SAFE,
-                riskScore = 0,
-                primaryCategory = ScamCategory.NONE,
-                matchedIndicators = emptyList(),
-                reasonsEn = listOf("Empty or whitespace-only message."),
-                reasonsKo = listOf("내용이 비어 있는 메시지입니다."),
+            return baseResult(
+                message,
+                classification = MessageClassification.UNCERTAIN,
+                risk = ScamRiskLevel.LOW,
+                score = 0,
+                category = ScamCategory.NONE,
+                indicators = emptyList(),
+                intentEn = "Empty message.",
+                intentKo = "빈 메시지입니다.",
+                actionEn = "Nothing to act on.",
+                actionKo = "조치할 내용이 없습니다.",
+                reasonsEn = listOf("The message is empty, so there is not enough evidence to classify it."),
+                reasonsKo = listOf("메시지가 비어 있어 분류할 증거가 충분하지 않습니다."),
                 adviceEn = listOf("No action needed."),
-                adviceKo = listOf("특별한 조치가 필요하지 않습니다."),
-                emergencyContacts = listOf(EmergencyContact.IMMIGRATION, EmergencyContact.POLICE)
+                adviceKo = listOf("특별한 조치가 필요하지 않습니다.")
             )
         }
 
-        val normalized = trimmed.lowercase(Locale.ROOT)
-            .replace("\\s+".toRegex(), " ")
-
-        val matchedIndicators = mutableListOf<ScamIndicator>()
-        var totalScore = 0
-        val categoryScores = mutableMapOf<ScamCategory, Int>()
-
-        for (rule in rules) {
-            if (rule.matcher(normalized, trimmed)) {
-                val indicator = rule.toIndicator()
-                matchedIndicators.add(indicator)
-                totalScore += rule.weight
-                val currentCategoryScore = categoryScores.getOrDefault(rule.category, 0)
-                categoryScores[rule.category] = currentCategoryScore + rule.weight
-            }
+        val norm = normalize(trimmed)
+        val urls = OfficialSourceVerifier.extractUrls(trimmed)
+        val hasAnyUrl = urls.isNotEmpty()
+        val hasOfficialUrl = urls.any {
+            it.isOfficialGoKr || it.isKnownOfficial || it.isKnownBank || it.isKnownUniversity || it.isKnownCourier
         }
+        val hasSuspiciousUrl = urls.any { it.isShortener || it.isIpHost || it.isApk }
 
-        // Cap score at 100
-        val finalScore = totalScore.coerceIn(0, 100)
+        // ---- Topic flags (context only, never a verdict on their own) ----
+        val topicImmigration = any(norm, "외국인등록증", "alien registration", "arc card", "체류자격", "체류기간",
+            "비자", "visa", "immigration", "출입국", "hikorea", "하이코리아")
+        val topicGov = any(norm, "검찰", "경찰", "prosecutor", "prosecution", "수사관", "금융감독원", "금감원",
+            "fss", "court", "법원", "대검", "중앙지검", "police")
+        val topicJob = any(norm, "알바", "아르바이트", "job", "employment", "채용", "구인", "part time", "part-time",
+            "통장 대여", "체크카드 대여", "계좌 대여", "수거책", "전달책", "cash courier", "고수익", "일당", "rent account")
+        val topicDelivery = any(norm, "택배", "배송", "delivery", "parcel", "우체국", "cj대한통운", "cj logistics",
+            "customs", "통관", "관세", "세관", "shipping", "tracking", "운송장", "redelivery")
+        val topicBanking = any(norm, "은행", "bank", "계좌", "account", "통장", "출금", "잔액", "카드", "card",
+            "금융", "대출", "loan", "신용", "credit")
+        val topicTuition = any(norm, "등록금", "tuition", "university", "대학", "scholarship", "장학금", "enrollment", "학籍", "campus")
+        val topicHousing = any(norm, "임대", "rental", "lease", "housing", "보증금", "월세", "전세", "숙소", "deposit for", "room for rent")
+        val topicInvestment = any(norm, "investment", "invest", "crypto", "cryptocurrency", "bitcoin", "비트코인", "코인",
+            "투자", "재테크", "trading", "etf", "guaranteed return")
+        val topicRomance = any(norm, "romance", "dating", "연애", "데이트", "girlfriend", "boyfriend", "lonely", "stranger")
+        val topicMessenger = any(norm, "gift card", "giftcard", "기프트카드", "기프트 카드", "상품권", "broken screen",
+            "screen cracked", "액정", "폰 액정", "핀번호", "핀 번호", "pin number", "엄마 나", "아빠 나", "mom my",
+            "dad my", "phone is broken", "i broke my phone")
 
-        val riskLevel = when {
-            finalScore >= 60 -> ScamRiskLevel.DANGEROUS
-            finalScore >= 25 -> ScamRiskLevel.SUSPICIOUS
-            else -> ScamRiskLevel.SAFE
-        }
+        // ---- Risk-bearing signals ----
+        val threat = any(norm, "강제출국", "출국명령", "체포", "구속영장", "체포영장", "정지", "말소", "취소", "무효",
+            "동결", "압류", "범죄", "자금세탁", "대포통장", "형사", "deport", "deportation", "deported", "arrest",
+            "arrest warrant", "suspended", "revoked", "cancelled", "canceled", "invalid", "laundering", "frozen",
+            "seize", "criminal investigation", "prosecut")
+        val moneyRequest = requestForMoney(norm)
+        val credentialRequest = requestForCredentials(norm)
+        val accountRental = any(norm, "통장 대여", "통장 임대", "체크카드 대여", "계좌 대여", "계좌 양도", "명의 대여",
+            "rent account", "rent bank card", "rent your", "card rental", "현금 수거", "수거책", "전달책", "cash courier")
+        val tooGood = any(norm, "고수익", "고액", "당일 지급", "쉬운 돈", "보장", "위험 없음", "high pay", "high paying",
+            "easy money", "guaranteed", "no experience", "no visa", "daily pay", "daily income", "risk-free",
+            "guaranteed return", "double your", "백만", "100만", "50만", "million won")
+        val secrecy = any(norm, "비밀", "알리지 마", "발설", "전화 끊지 마", "끊지 마", "아무에게도", "do not tell",
+            "don't tell", "keep this secret", "do not hang up", "don't hang up", "confidential", "between us")
+        val urgency = any(norm, "즉시", "긴급", "2시간 이내", "당일", "서둘러", "빨리", "마감", "urgent", "immediately",
+            "within 2 hours", "asap", "right now", "hurry", "limited time", "today by", "24 hours", "17시까지")
+        val clickCta = any(norm, "click to", "click here", "check here", "tap link", "클릭", "눌러", "접속하여", "link below", "링크 확인")
+        val impersonation = any(norm, "출입국관리사무소", "출입국", "법무부", "검찰", "검찰청", "지검", "중앙지검",
+            "대검찰청", "수사관", "경찰", "금융감독원", "금감원", "정부", "은행",
+            "대학교", "세관", "국세청", "우체국", "immigration office", "korea immigration", "prosecutor",
+            "prosecution office", "district prosecutor", "police", "government", "ministry of justice",
+            "financial supervisory", "customs", "tax office", "national police agency")
 
-        val primaryCategory = if (matchedIndicators.isEmpty()) {
-            ScamCategory.NONE
-        } else {
-            categoryScores.maxByOrNull { it.value }?.key ?: ScamCategory.GENERAL_SUSPICIOUS
-        }
+        val nonOfficialWithClaim = hasAnyUrl && !hasOfficialUrl && (impersonation || topicImmigration || topicGov || topicDelivery || topicBanking)
+
+        // ---- Score (severity signal, not a probability) ----
+        var score = 0
+        if (credentialRequest) score += 50
+        if (accountRental) score += 50
+        if (threat) score += 40
+        if (moneyRequest) score += 30
+        if (nonOfficialWithClaim) score += 30
+        if (tooGood) score += 25
+        if (secrecy) score += 25
+        if (hasSuspiciousUrl) score += 25
+        if (impersonation) score += 10
+        if (urgency) score += 8
+        if (clickCta) score += 8
+        score = score.coerceIn(0, 100)
+
+        // ---- Classification from signal *combinations* ----
+        val classification = classify(
+            credentialRequest = credentialRequest,
+            accountRental = accountRental,
+            moneyRequest = moneyRequest,
+            threat = threat,
+            tooGood = tooGood,
+            secrecy = secrecy,
+            deceptionLink = hasSuspiciousUrl || nonOfficialWithClaim,
+            impersonation = impersonation,
+            urgency = urgency,
+            topicSensitive = topicImmigration || topicGov || topicDelivery || topicBanking,
+            hasAnyUrl = hasAnyUrl
+        )
+
+        val risk = riskFor(score, classification)
+        val category = pickCategory(
+            classification = classification,
+            accountRental = accountRental,
+            topicJob = topicJob,
+            topicImmigration = topicImmigration,
+            topicGov = topicGov,
+            topicDelivery = topicDelivery,
+            credentialRequest = credentialRequest,
+            topicTuition = topicTuition,
+            topicHousing = topicHousing,
+            topicInvestment = topicInvestment,
+            topicRomance = topicRomance,
+            topicMessenger = topicMessenger,
+            topicBanking = topicBanking
+        )
+
+        // ---- Evidence (only real signals, each with a bilingual explanation) ----
+        val indicators = buildIndicators(
+            credentialRequest, accountRental, threat, moneyRequest, tooGood, secrecy,
+            nonOfficialWithClaim, hasSuspiciousUrl, impersonation, urgency, clickCta, hasAnyUrl
+        )
 
         val reasonsEn = mutableListOf<String>()
         val reasonsKo = mutableListOf<String>()
-
-        if (matchedIndicators.isEmpty()) {
-            reasonsEn.add("No known scam keywords, suspicious links, or coercion patterns were detected.")
-            reasonsKo.add("알려진 사기 키워드, 의심스러운 링크 또는 강압적 표현이 감지되지 않았습니다.")
+        if (indicators.isEmpty()) {
+            reasonsEn.add("No scam request, threat, credential ask, or deceptive link was found — only ordinary content.")
+            reasonsKo.add("사기 요청, 협박, 인증정보 요구, 기만 링크 없이 일반적인 내용만 있습니다.")
         } else {
-            for (indicator in matchedIndicators) {
-                reasonsEn.add("${indicator.titleEn}: ${indicator.explanationEn}")
-                reasonsKo.add("${indicator.titleKo}: ${indicator.explanationKo}")
+            for (ind in indicators) {
+                reasonsEn.add("${ind.titleEn}: ${ind.explanationEn}")
+                reasonsKo.add("${ind.titleKo}: ${ind.explanationKo}")
             }
         }
 
-        val adviceEn = generateAdviceEn(primaryCategory, riskLevel)
-        val adviceKo = generateAdviceKo(primaryCategory, riskLevel)
-        val contacts = determineEmergencyContacts(primaryCategory)
+        val intent = describeIntent(credentialRequest, accountRental, moneyRequest, threat, tooGood, hasAnyUrl, classification)
+        val action = describeAction(credentialRequest, accountRental, moneyRequest, clickCta, hasAnyUrl, threat, classification)
 
-        return AnalysisResult(
-            rawMessage = message,
-            riskLevel = riskLevel,
-            riskScore = finalScore,
-            primaryCategory = primaryCategory,
-            matchedIndicators = matchedIndicators,
+        val verification = if (hasAnyUrl || impersonation || topicImmigration || topicGov || topicDelivery || topicBanking) {
+            OfficialSourceVerifier.verify(
+                message = trimmed,
+                claimsOfficial = impersonation || topicImmigration || topicGov || topicDelivery || topicBanking,
+                liveCheckAvailable = liveCheckAvailable
+            )
+        } else null
+
+        return baseResult(
+            message = message,
+            classification = classification,
+            risk = risk,
+            score = score,
+            category = category,
+            indicators = indicators,
+            intentEn = intent.first,
+            intentKo = intent.second,
+            actionEn = action.first,
+            actionKo = action.second,
             reasonsEn = reasonsEn,
             reasonsKo = reasonsKo,
-            adviceEn = adviceEn,
-            adviceKo = adviceKo,
-            emergencyContacts = contacts
+            adviceEn = adviceFor(category, classification, true),
+            adviceKo = adviceFor(category, classification, false),
+            verification = verification
         )
     }
 
-    private fun generateAdviceEn(category: ScamCategory, level: ScamRiskLevel): List<String> {
-        if (level == ScamRiskLevel.SAFE) {
-            return listOf(
-                "This message appears normal.",
-                "Always remain vigilant and never share your banking passwords or OTP codes."
-            )
-        }
+    // ------------------------------------------------------------------ helpers
 
-        val advice = mutableListOf<String>()
-        when (category) {
-            ScamCategory.IMMIGRATION_VISA -> {
-                advice.add("CRITICAL: Korean Immigration Service NEVER asks for money transfer, fines, or gift cards over SMS or messenger.")
-                advice.add("Deportation orders are never issued via instant messaging. Do NOT panic.")
-                advice.add("Call the official Immigration Contact Center directly at 1345 to check your actual visa and ARC status.")
-            }
-            ScamCategory.GOVERNMENT_IMPERSONATION -> {
-                advice.add("CRITICAL: Prosecutors, Police, and FSS NEVER request transfers to a 'safe asset account' (안전계좌).")
-                advice.add("Korean authorities NEVER threaten immediate arrest if you hang up the phone.")
-                advice.add("Immediately hang up and call 112 (Police) or 1301 (Prosecution) to verify the authenticity.")
-            }
-            ScamCategory.ILLEGAL_PART_TIME_JOB -> {
-                advice.add("DANGER: Handing over or renting your bank account/card is a major crime under the Electronic Financial Transactions Act (up to 5 years prison).")
-                advice.add("Cash collection (수거책) jobs make you an active accomplice in voice phishing rings, resulting in arrest and immediate deportation.")
-                advice.add("Reject all job offers that involve transferring money, withdrawing cash, or forwarding packages.")
-            }
-            ScamCategory.DELIVERY_CUSTOMS_SMISHING -> {
-                advice.add("DO NOT CLICK ANY LINKS: Legitimate couriers (CJ, Korea Post) never require downloading APK files.")
-                advice.add("If you clicked a link or downloaded an app, immediately turn on Airplane Mode and contact 118.")
-                advice.add("Check your parcel tracking number directly on the official courier website or app, not via text links.")
-            }
-            ScamCategory.MESSENGER_PHISHING -> {
-                advice.add("DO NOT BUY GIFT CARDS: Impersonators commonly claim broken phones to avoid phone calls.")
-                advice.add("Call your family member or friend directly on their existing known phone number or make a video call.")
-                advice.add("Never send photos of your ID card, ARC, credit cards, or authentication codes.")
-            }
-            ScamCategory.FINANCIAL_LOAN -> {
-                advice.add("WARNING: Legitimate financial institutions never demand upfront fees or insurance deposits before loan disbursement.")
-                advice.add("Do not transfer processing fees or deposit money into personal accounts.")
-            }
-            ScamCategory.GENERAL_SUSPICIOUS, ScamCategory.NONE -> {
-                advice.add("Do not click unverified links or install unknown applications.")
-                advice.add("If unsure, verify with your university international office or call 112.")
-            }
-        }
-        return advice
+    private fun classify(
+        credentialRequest: Boolean,
+        accountRental: Boolean,
+        moneyRequest: Boolean,
+        threat: Boolean,
+        tooGood: Boolean,
+        secrecy: Boolean,
+        deceptionLink: Boolean,
+        impersonation: Boolean,
+        urgency: Boolean,
+        topicSensitive: Boolean,
+        hasAnyUrl: Boolean
+    ): MessageClassification {
+        // 1. Asking for OTP / password / ID photo / card PIN is a hallmark of phishing.
+        if (credentialRequest) return MessageClassification.SCAM
+        // 2. Renting/buying a bank account or acting as a cash courier is always a crime.
+        if (accountRental) return MessageClassification.SCAM
+        // 3. A money demand combined with pressure (link, threat, impersonation, urgency, secrecy).
+        if (moneyRequest && (deceptionLink || threat || impersonation || urgency || secrecy)) return MessageClassification.SCAM
+        // 4. Threats combined with authority or a demand.
+        if (threat && (impersonation || moneyRequest || urgency)) return MessageClassification.SCAM
+        // 5. Deceptive link tied to a sensitive/official topic.
+        if (deceptionLink && (topicSensitive || impersonation)) return MessageClassification.SCAM
+        // 6. Too-good-to-be-true offer tied to money or a link.
+        if (tooGood && (moneyRequest || deceptionLink || accountRental)) return MessageClassification.SCAM
+        // 7. A single weak signal — not enough for a confident scam verdict.
+        if (moneyRequest || threat || tooGood || secrecy) return MessageClassification.SUSPICIOUS
+        // 8. A bare link with no context — cannot decide.
+        if (hasAnyUrl && deceptionLink) return MessageClassification.UNCERTAIN
+        // 9. Otherwise nothing risk-bearing was found.
+        return MessageClassification.LEGITIMATE
     }
 
-    private fun generateAdviceKo(category: ScamCategory, level: ScamRiskLevel): List<String> {
-        if (level == ScamRiskLevel.SAFE) {
-            return listOf(
-                "정상적인 일반 메시지로 분석되었습니다.",
-                "평소에도 금융 정보나 일회용 인증번호(OTP)를 타인과 공유하지 마세요."
-            )
-        }
-
-        val advice = mutableListOf<String>()
-        when (category) {
-            ScamCategory.IMMIGRATION_VISA -> {
-                advice.add("주의: 법무부 출입국은 어떠한 경우에도 문자나 메신저로 범칙금 송금이나 상품권을 요구하지 않습니다.")
-                advice.add("문자 메시지로 즉시 강제출국 조치를 집행하지 않으므로 당황하지 마세요.")
-                advice.add("의심스러울 경우 외국인종합안내센터(1345)로 직접 전화하여 본인의 체류 및 비자 상태를 확인하세요.")
-            }
-            ScamCategory.GOVERNMENT_IMPERSONATION -> {
-                advice.add("핵심: 검찰, 경찰, 금융감독원은 절대 '국가안전계좌'로 송금을 요구하거나 금융 정보를 묻지 않습니다.")
-                advice.add("수사기관은 전화를 끊으면 구속영장을 집행하겠다고 협박하지 않습니다.")
-                advice.add("전화를 즉시 끊고 경찰청(112) 또는 검찰청(1301)으로 전화하여 진위 여부를 확인하세요.")
-            }
-            ScamCategory.ILLEGAL_PART_TIME_JOB -> {
-                advice.add("경고: 통장이나 체크카드 대여·양도는 전자금융거래법 위반으로 최대 5년 이하 징역에 처해지는 중범죄입니다.")
-                advice.add("현금 수거 및 단순 전달 아르바이트는 보이스피싱 공범으로 형사 처벌 및 강제 출국 대상이 됩니다.")
-                advice.add("계좌 이체, 현금 인출 대행, 단순 배송 대행 등의 고수익 유혹에 절대 응하지 마세요.")
-            }
-            ScamCategory.DELIVERY_CUSTOMS_SMISHING -> {
-                advice.add("링크 클릭 금지: 택배사(우체국, CJ 등)는 앱 파일(APK) 설치나 개인정보 입력을 요구하지 않습니다.")
-                advice.add("링크를 클릭하여 악성 앱을 설치한 경우 즉시 비행기 탑승 모드로 전환 후 118로 상담하세요.")
-                advice.add("운송장 번호 조회는 문자의 링크 대신 공식 택배사 웹사이트나 앱에서 직접 조회하세요.")
-            }
-            ScamCategory.MESSENGER_PHISHING -> {
-                advice.add("상품권 구매 금지: 핸드폰 액정이 깨졌다는 핑계는 전형적인 메신저 피싱 수법입니다.")
-                advice.add("기존에 알고 있던 상대방의 원래 번호로 직접 통화하거나 영상통화로 본인임을 확인하세요.")
-                advice.add("신분증 사진(외국인등록증), 신용카드 사진, 인증번호를 절대 전송하지 마세요.")
-            }
-            ScamCategory.FINANCIAL_LOAN -> {
-                advice.add("경고: 금융기관은 대출 실행 전에 보증료, 예치금, 신용등급 상향비 등 선입금을 요구하지 않습니다.")
-                advice.add("어떠한 명목으로도 개인 명의 계좌로 수수료를 선입금하지 마세요.")
-            }
-            ScamCategory.GENERAL_SUSPICIOUS, ScamCategory.NONE -> {
-                advice.add("출처가 불분명한 링크를 클릭하거나 신원 미상의 앱을 설치하지 마세요.")
-                advice.add("의심스러운 상황에서는 학교 국제교류처나 112로 도움을 요청하세요.")
-            }
-        }
-        return advice
+    private fun riskFor(score: Int, classification: MessageClassification): ScamRiskLevel = when {
+        classification == MessageClassification.LEGITIMATE -> ScamRiskLevel.LOW
+        score >= 80 -> ScamRiskLevel.CRITICAL
+        score >= 50 -> ScamRiskLevel.HIGH
+        score >= 25 -> ScamRiskLevel.MEDIUM
+        else -> ScamRiskLevel.LOW
     }
 
-    private fun determineEmergencyContacts(category: ScamCategory): List<EmergencyContact> {
-        return when (category) {
-            ScamCategory.IMMIGRATION_VISA -> listOf(
-                EmergencyContact.IMMIGRATION,
-                EmergencyContact.POLICE
-            )
-            ScamCategory.GOVERNMENT_IMPERSONATION -> listOf(
-                EmergencyContact.POLICE,
-                EmergencyContact.PROSECUTION,
-                EmergencyContact.FINANCIAL_SUPERVISORY_SERVICE
-            )
-            ScamCategory.ILLEGAL_PART_TIME_JOB -> listOf(
-                EmergencyContact.POLICE,
-                EmergencyContact.FINANCIAL_SUPERVISORY_SERVICE
-            )
-            ScamCategory.DELIVERY_CUSTOMS_SMISHING -> listOf(
-                EmergencyContact.KISA_CYBER,
-                EmergencyContact.POLICE
-            )
-            ScamCategory.MESSENGER_PHISHING -> listOf(
-                EmergencyContact.POLICE,
-                EmergencyContact.FINANCIAL_SUPERVISORY_SERVICE
-            )
-            ScamCategory.FINANCIAL_LOAN -> listOf(
-                EmergencyContact.FINANCIAL_SUPERVISORY_SERVICE,
-                EmergencyContact.POLICE
-            )
-            ScamCategory.GENERAL_SUSPICIOUS, ScamCategory.NONE -> listOf(
-                EmergencyContact.POLICE,
-                EmergencyContact.IMMIGRATION
-            )
+    private fun pickCategory(
+        classification: MessageClassification,
+        accountRental: Boolean,
+        topicJob: Boolean,
+        topicImmigration: Boolean,
+        topicGov: Boolean,
+        topicDelivery: Boolean,
+        credentialRequest: Boolean,
+        topicTuition: Boolean,
+        topicHousing: Boolean,
+        topicInvestment: Boolean,
+        topicRomance: Boolean,
+        topicMessenger: Boolean,
+        topicBanking: Boolean
+    ): ScamCategory {
+        if (classification == MessageClassification.LEGITIMATE) return ScamCategory.NONE
+        return when {
+            accountRental || topicJob -> ScamCategory.JOB_EMPLOYMENT
+            topicImmigration -> ScamCategory.IMMIGRATION_VISA
+            topicGov -> ScamCategory.GOVERNMENT_IMPERSONATION
+            topicDelivery -> ScamCategory.DELIVERY_PARCEL
+            topicMessenger -> ScamCategory.MESSENGER_PHISHING
+            credentialRequest -> ScamCategory.PHISHING_CREDENTIAL
+            topicInvestment -> ScamCategory.INVESTMENT_CRYPTO
+            topicRomance -> ScamCategory.ROMANCE_SOCIAL_ENGINEERING
+            topicHousing -> ScamCategory.HOUSING_RENTAL
+            topicTuition -> ScamCategory.UNIVERSITY_TUITION
+            topicBanking -> ScamCategory.BANKING_FINANCIAL
+            else -> ScamCategory.OTHER_SUSPICIOUS
         }
     }
+
+    private fun buildIndicators(
+        credentialRequest: Boolean,
+        accountRental: Boolean,
+        threat: Boolean,
+        moneyRequest: Boolean,
+        tooGood: Boolean,
+        secrecy: Boolean,
+        nonOfficialWithClaim: Boolean,
+        hasSuspiciousUrl: Boolean,
+        impersonation: Boolean,
+        urgency: Boolean,
+        clickCta: Boolean,
+        hasAnyUrl: Boolean
+    ): List<ScamIndicator> {
+        val list = mutableListOf<ScamIndicator>()
+        if (credentialRequest) list.add(ind("SIG_CREDENTIAL", 50, ScamCategory.PHISHING_CREDENTIAL,
+            "Credential / code request", "인증번호·비밀번호 요구",
+            "Asks you to reveal a verification code, password, PIN, or a photo of your ID/card.",
+            "인증번호, 비밀번호, PIN 또는 신분증·카드 사진을 요구합니다."))
+        if (accountRental) list.add(ind("SIG_ACCOUNT_RENTAL", 50, ScamCategory.JOB_EMPLOYMENT,
+            "Bank account / card rental offer", "통장·체크카드 대여 유혹",
+            "Offers money to use your bank account, card, or to act as a cash courier.",
+            "통장·체크카드 사용이나 현금 전달책 역할을 미끼로 돈을 제안합니다."))
+        if (threat) list.add(ind("SIG_THREAT", 40, ScamCategory.GOVERNMENT_IMPERSONATION,
+            "Threat / intimidation", "협박·강압 표현",
+            "Uses threats such as deportation, arrest, suspension, or account freeze.",
+            "강제출국, 체포, 정지, 계좌 동결 등 협박성 표현을 사용합니다."))
+        if (moneyRequest) list.add(ind("SIG_MONEY", 30, ScamCategory.BANKING_FINANCIAL,
+            "Money / payment demand", "송금·결제 요구",
+            "Asks you to pay, transfer, or deposit money.",
+            "돈을 지불, 송금, 예치하도록 요구합니다."))
+        if (nonOfficialWithClaim) list.add(ind("SIG_FAKE_DOMAIN", 30, ScamCategory.PHISHING_CREDENTIAL,
+            "Official claim, non-official link", "공공기관 사칭·비공식 링크",
+            "Claims an official body but links to a non-official domain (not .go.kr).",
+            "공식 기관을 내세우지만 공식 도메인(.go.kr)이 아닌 링크를 제공합니다."))
+        if (tooGood) list.add(ind("SIG_TOO_GOOD", 25, ScamCategory.JOB_EMPLOYMENT,
+            "Unrealistic offer", "비현실적 고수익 제안",
+            "Promises guaranteed or unusually high returns/pay.",
+            "보장된 수익이나 비현실적으로 높은 보수를 약속합니다."))
+        if (secrecy) list.add(ind("SIG_SECRECY", 25, ScamCategory.OTHER_SUSPICIOUS,
+            "Secrecy / isolation pressure", "비밀 유지·고립 압박",
+            "Tells you not to tell anyone or not to hang up.",
+            "아무에게도 알리지 말거나 전화를 끊지 말라고 합니다."))
+        if (hasSuspiciousUrl) list.add(ind("SIG_SHORT_LINK", 25, ScamCategory.PHISHING_CREDENTIAL,
+            "Obfuscated / app-download link", "단축·앱 다운로드 링크",
+            "Contains a shortened, IP-based, or .apk download link.",
+            "단축 URL, IP 주소 또는 .apk 다운로드 링크가 포함되어 있습니다."))
+        if (impersonation) list.add(ind("SIG_IMPERSONATION", 10, ScamCategory.GOVERNMENT_IMPERSONATION,
+            "Authority impersonation", "공공기관·기관 사칭",
+            "Claims to be an official body, bank, university, or courier.",
+            "공식 기관, 은행, 대학, 택배 등을 사칭합니다."))
+        if (urgency) list.add(ind("SIG_URGENCY", 8, ScamCategory.OTHER_SUSPICIOUS,
+            "Artificial urgency", "인위적 긴급성",
+            "Pressures you to act immediately within a short deadline.",
+            "짧은 마감 시한으로 즉시 행동을 압박합니다."))
+        if (clickCta) list.add(ind("SIG_CLICK", 8, ScamCategory.PHISHING_CREDENTIAL,
+            "Click-to-verify hook", "클릭 유도 문구",
+            "Uses 'click to check / tap here' style prompts.",
+            "'클릭하여 확인' 등 링크 접속을 유도하는 문구입니다."))
+        return list
+    }
+
+    private fun ind(
+        id: String, weight: Int, category: ScamCategory,
+        titleEn: String, titleKo: String, expEn: String, expKo: String
+    ) = ScamIndicator(id, titleEn, titleKo, expEn, expKo, weight, category)
+
+    private fun describeIntent(
+        credential: Boolean, rental: Boolean, money: Boolean, threat: Boolean,
+        tooGood: Boolean, hasUrl: Boolean, classification: MessageClassification
+    ): Pair<String, String> {
+        val en: String
+        val ko: String
+        when {
+            credential -> { en = "Tries to obtain your verification code, password, or ID."; ko = "인증번호, 비밀번호 또는 신분증을 알아내려 합니다." }
+            rental -> { en = "Tries to recruit you to lend your bank account or move cash."; ko = "통장 대여나 현금 전달에 당신을 끌어들이려 합니다." }
+            money -> { en = "Tries to make you pay or transfer money."; ko = "돈을 지불하거나 송금하게 하려 합니다." }
+            threat -> { en = "Tries to frighten you with legal or immigration action."; ko = "법적·출입국 조치로 겁주려 합니다." }
+            tooGood -> { en = "Tries to lure you with an unrealistic reward."; ko = "비현실적인 보상으로 유혹하려 합니다." }
+            hasUrl && classification == MessageClassification.UNCERTAIN -> { en = "Purpose unclear; contains only a link."; ko = "목적 불명; 링크만 포함되어 있습니다." }
+            else -> { en = "Informational message with no harmful request."; ko = "피해를 유발하는 요청이 없는 정보성 메시지입니다." }
+        }
+        return en to ko
+    }
+
+    private fun describeAction(
+        credential: Boolean, rental: Boolean, money: Boolean, click: Boolean,
+        hasUrl: Boolean, threat: Boolean, classification: MessageClassification
+    ): Pair<String, String> {
+        val en: String
+        val ko: String
+        when {
+            credential -> { en = "Send a code / PIN / ID photo."; ko = "코드·PIN·신분증 사진을 보내도록 요구." }
+            rental -> { en = "Hand over your bank card / account or deliver cash."; ko = "체크카드·계좌를 넘기거나 현금을 전달하도록 요구." }
+            money -> { en = "Pay money via a link or transfer."; ko = "링크나 송금으로 돈을 지불하도록 요구." }
+            click || hasUrl -> { en = "Click a link / install an app."; ko = "링크 클릭 또는 앱 설치를 유도." }
+            threat -> { en = "Comply to avoid a penalty."; ko = "불이익을 피하려면 따르라고 압박." }
+            classification == MessageClassification.LEGITIMATE -> { en = "No action requested."; ko = "요청된 조치 없음." }
+            else -> { en = "No clear action requested."; ko = "명확한 요청 조치 없음." }
+        }
+        return en to ko
+    }
+
+    private fun requestForMoney(norm: String): Boolean {
+        val requestVerb = any(norm, "pay", "have to pay", "must pay", "transfer", "send money", "wire transfer",
+            "deposit", "송금", "입금", "결제", "납부", "이체", "보내", "결제해", "송금해", "입금해", "납부해")
+        val moneyContext = any(norm, "won", "krw", "원", "$", "usd", "money", "cash", "fee", "요금", "수수료",
+            "범칙금", "과태료", "보증금", "선입금", "금액", "redelivery", "customs", "processing", "안전계좌", "예금", "전액")
+        // A past-tense notification ("출금 완료", "withdrawal complete") is not a request.
+        val isPastNotification = any(norm, "출금 완료", "withdrawal complete", "received successfully", "입금 완료", "결제 완료")
+        return requestVerb && moneyContext && !isPastNotification
+    }
+
+    private fun requestForCredentials(norm: String): Boolean {
+        return any(norm, "verification code", "6-digit", "6 digit", "6자리", "one-time password", "otp",
+            "password", "비밀번호", "pin number", "핀번호", "핀 번호", "보안카드", "security code", "cvc", "cvv",
+            "card number", "카드번호", "인증번호", "인증 번호", "send me the code", "forward the code",
+            "photo of your id", "picture of your id", "id card photo", "사진 찍어", "사진 보내", "신분증 사진")
+    }
+
+    private fun adviceFor(category: ScamCategory, classification: MessageClassification, en: Boolean): List<String> {
+        if (classification == MessageClassification.LEGITIMATE) {
+            return if (en) listOf(
+                "This looks like a normal message — no action required.",
+                "Stay cautious: never share passwords or OTP codes even if a message looks routine."
+            ) else listOf(
+                "정상적인 메시지로 보입니다 — 조치가 필요하지 않습니다.",
+                "평소에도 비밀번호나 OTP 인증번호는 절대 공유하지 마세요."
+            )
+        }
+        if (classification == MessageClassification.UNCERTAIN) {
+            return if (en) listOf(
+                "Not enough context to decide. Do not click the link; verify the sender another way.",
+                "If a request for money or codes appears, treat it as a scam."
+            ) else listOf(
+                "판단할 문맥이 부족합니다. 링크를 클릭하지 말고 다른 경로로 발신자를 확인하세요.",
+                "돈이나 인증번호를 요구하면 사기로 간주하세요."
+            )
+        }
+        val base = when (category) {
+            ScamCategory.IMMIGRATION_VISA -> if (en)
+                listOf("Korean Immigration never asks for money or ARC delivery via text/link.",
+                    "Verify your status only via 1345 or the official Hi Korea site.")
+            else listOf("출입국은 문자·링크로 돈이나 외국인등록증 배송을 요구하지 않습니다.",
+                "본인 체류 상태는 1345 또는 하이코리아 공식 사이트에서만 확인하세요.")
+
+            ScamCategory.GOVERNMENT_IMPERSONATION -> if (en)
+                listOf("Police/prosecutors never demand transfers to a 'safe account'.",
+                    "Hang up and call 112 or 1301 to verify.")
+            else listOf("경찰·검찰은 '안전계좌'로 송금을 요구하지 않습니다.",
+                "전화를 끊고 112 또는 1301로 확인하세요.")
+
+            ScamCategory.JOB_EMPLOYMENT -> if (en)
+                listOf("Renting your account/card or moving cash makes you a criminal accomplice.",
+                    "Reject any job that involves your bank account or handling others' money.")
+            else listOf("통장·카드 대여나 현금 전달은 범죄 공범이 됩니다.",
+                "계좌나 타인의 돈을 다루는 일자리는 거절하세요.")
+
+            ScamCategory.DELIVERY_PARCEL -> if (en)
+                listOf("Couriers never ask you to install an APK or pay via a text link.",
+                    "Track the parcel on the official courier app/site instead.")
+            else listOf("택배사는 APK 설치나 문자 링크 결제를 요구하지 않습니다.",
+                "공식 택배 앱/사이트에서 운송장을 조회하세요.")
+
+            ScamCategory.PHISHING_CREDENTIAL -> if (en)
+                listOf("Never share OTPs, passwords, PINs, or ID photos.",
+                    "A real institution will never ask for these in a chat.")
+            else listOf("OTP, 비밀번호, PIN, 신분증 사진을 절대 공유하지 마세요.",
+                "진짜 기관은 채팅으로 이를 요구하지 않습니다.")
+
+            ScamCategory.UNIVERSITY_TUITION -> if (en)
+                listOf("Confirm tuition requests through the university's official portal.",
+                    "Never pay to a personal account.")
+            else listOf("등록금 요청은 대학 공식 포털에서 확인하세요.",
+                "개인 계좌로 결제하지 마세요.")
+
+            ScamCategory.HOUSING_RENTAL -> if (en)
+                listOf("Never send a deposit before viewing the property and verifying the owner.",
+                    "Use a written contract and official platform.")
+            else listOf("매물 확인·소유자 신원 확인 전에는 보증금을 보내지 마세요.",
+                "공식 플랫폼과 계약서를 이용하세요.")
+
+            ScamCategory.INVESTMENT_CRYPTO -> if (en)
+                listOf("Guaranteed returns are always a scam.",
+                    "Never deposit crypto to an unknown platform or person.")
+            else listOf("확정 수익은 항상 사기입니다.",
+                "알 수 없는 플랫폼이나 개인에게 코인을 예치하지 마세요.")
+
+            ScamCategory.ROMANCE_SOCIAL_ENGINEERING -> if (en)
+                listOf("Never send money to someone you have not met in person.",
+                    "Video-call to confirm identity before any transfer.")
+            else listOf("직접 만나지 않은 사람에게 돈을 보내지 마세요.",
+                "송금 전 영상통화로 신원을 확인하세요.")
+
+            ScamCategory.BANKING_FINANCIAL -> if (en)
+                listOf("Contact your bank via its official app or number.",
+                    "Never share card numbers or authorize unknown transfers.")
+            else listOf("은행 공식 앱이나 번호로 문의하세요.",
+                "카드번호를 공유하거나 알 수 없는 이체를 승인하지 마세요.")
+
+            else -> if (en)
+                listOf("Do not click unverified links or send money.",
+                    "Verify with the official source or call 112.")
+            else listOf("출처 불분명한 링크를 클릭하거나 송금하지 마세요.",
+                "공식 출처를 확인하거나 112에 문의하세요.")
+        }
+        return base
+    }
+
+    private fun contactsFor(category: ScamCategory): List<EmergencyContact> = when (category) {
+        ScamCategory.IMMIGRATION_VISA -> listOf(EmergencyContact.IMMIGRATION, EmergencyContact.POLICE)
+    ScamCategory.GOVERNMENT_IMPERSONATION -> listOf(EmergencyContact.POLICE, EmergencyContact.PROSECUTION, EmergencyContact.FINANCIAL_SUPERVISORY_SERVICE)
+    ScamCategory.JOB_EMPLOYMENT, ScamCategory.ILLEGAL_PART_TIME_JOB -> listOf(EmergencyContact.POLICE, EmergencyContact.FINANCIAL_SUPERVISORY_SERVICE)
+    ScamCategory.DELIVERY_PARCEL, ScamCategory.DELIVERY_CUSTOMS_SMISHING -> listOf(EmergencyContact.KISA_CYBER, EmergencyContact.POLICE)
+    ScamCategory.PHISHING_CREDENTIAL, ScamCategory.MESSENGER_PHISHING -> listOf(EmergencyContact.POLICE, EmergencyContact.FINANCIAL_SUPERVISORY_SERVICE)
+    ScamCategory.FINANCIAL_LOAN, ScamCategory.BANKING_FINANCIAL -> listOf(EmergencyContact.FINANCIAL_SUPERVISORY_SERVICE, EmergencyContact.POLICE)
+    else -> listOf(EmergencyContact.POLICE)
+}
+
+    private fun baseResult(
+        message: String,
+        classification: MessageClassification,
+        risk: ScamRiskLevel,
+        score: Int,
+        category: ScamCategory,
+        indicators: List<ScamIndicator>,
+        intentEn: String,
+        intentKo: String,
+        actionEn: String,
+        actionKo: String,
+        reasonsEn: List<String>,
+        reasonsKo: List<String>,
+        adviceEn: List<String>,
+        adviceKo: List<String>,
+        verification: OfficialVerification? = null
+    ): AnalysisResult = AnalysisResult(
+        rawMessage = message,
+        classification = classification,
+        riskLevel = risk,
+        riskScore = score,
+        primaryCategory = category,
+        secondaryCategories = emptyList(),
+        confidence = null,
+        intentEn = intentEn,
+        intentKo = intentKo,
+        requestedActionEn = actionEn,
+        requestedActionKo = actionKo,
+        matchedIndicators = indicators,
+        reasonsEn = reasonsEn,
+        reasonsKo = reasonsKo,
+        adviceEn = adviceEn,
+        adviceKo = adviceKo,
+        officialVerification = verification,
+        emergencyContacts = if (classification == MessageClassification.LEGITIMATE) emptyList() else contactsFor(category),
+        engineSource = EngineSource.OFFLINE_RULES
+    )
+
+    private fun normalize(s: String): String =
+        s.lowercase(Locale.ROOT).replace("\\s+".toRegex(), " ")
+
+    private fun any(text: String, vararg needles: String): Boolean =
+        needles.any { text.contains(it.lowercase(Locale.ROOT)) }
 
     companion object {
-        val defaultRules: List<ScamRule> = listOf(
-            // --- IMMIGRATION & VISA SCAMS ---
-            ScamRule(
-                id = "IMM_ARC_INVALIDATION",
-                category = ScamCategory.IMMIGRATION_VISA,
-                weight = 40,
-                titleEn = "Alien Registration / Visa Suspension Threat",
-                titleKo = "외국인등록증 / 비자 정지·취소 협박",
-                explanationEn = "Mentions invalidation, revocation, or suspension of Alien Registration Card (ARC) or visa.",
-                explanationKo = "외국인등록증 또는 체류자격(비자) 정지, 말소, 취소 등을 언급하여 공포심을 유발합니다."
-            ) { norm, _ ->
-                val mentionsVisaOrArc = norm.contains("외국인등록증") || norm.contains("arc") ||
-                    norm.contains("alien registration") || norm.contains("체류자격") ||
-                    norm.contains("체류기간") || norm.contains("비자 만료") ||
-                    norm.contains("비자 취소") || norm.contains("visa cancel")
-                val mentionsInvalidation = norm.contains("정지") || norm.contains("말소") ||
-                    norm.contains("무효") || norm.contains("취소") ||
-                    norm.contains("suspended") || norm.contains("revoked") ||
-                    norm.contains("invalid")
-                mentionsVisaOrArc && mentionsInvalidation
-            },
-
-            ScamRule(
-                id = "IMM_DEPORTATION_THREAT",
-                category = ScamCategory.IMMIGRATION_VISA,
-                weight = 45,
-                titleEn = "Imminent Deportation Threat",
-                titleKo = "강제출국 및 출국명령 협박",
-                explanationEn = "Coercive threats of immediate forced deportation or expulsion from South Korea.",
-                explanationKo = "한국에서의 즉시 강제출국, 출국명령 등 극단적 조치를 거론하며 협박합니다."
-            ) { norm, _ ->
-                norm.contains("강제출국") || norm.contains("출국명령") ||
-                    norm.contains("강제퇴거") || norm.contains("deportation") ||
-                    norm.contains("deported") || norm.contains("expulsion") ||
-                    norm.contains("출국 조치")
-            },
-
-            ScamRule(
-                id = "IMM_AUTHORITY_IMPERSONATION",
-                category = ScamCategory.IMMIGRATION_VISA,
-                weight = 25,
-                titleEn = "Immigration Office Impersonation",
-                titleKo = "출입국관리사무소 기관 사칭",
-                explanationEn = "Claims to represent the Korea Immigration Service or Ministry of Justice.",
-                explanationKo = "출입국관리사무소, 법무부 출입국·외국인청 등 공식 행정기관을 사칭합니다."
-            ) { norm, _ ->
-                norm.contains("출입국관리사무소") || norm.contains("출입국·외국인청") ||
-                    norm.contains("출입국 외국인청") || norm.contains("법무부 출입국") ||
-                    norm.contains("immigration office") || norm.contains("korea immigration")
-            },
-
-            ScamRule(
-                id = "IMM_FINE_PAYMENT_DEMAND",
-                category = ScamCategory.IMMIGRATION_VISA,
-                weight = 40,
-                titleEn = "Immigration Fine / Security Deposit Demand",
-                titleKo = "비자 범칙금 / 보증금 송금 요구",
-                explanationEn = "Demands urgent payment of fines or security deposits to avoid visa cancellation.",
-                explanationKo = "비자 취소를 막기 위해 범칙금, 과태료, 보증금 입금을 요구합니다."
-            ) { norm, _ ->
-                val mentionsMoney = norm.contains("범칙금") || norm.contains("벌금") ||
-                    norm.contains("과태료") || norm.contains("보증금") ||
-                    norm.contains("입금") || norm.contains("송금") ||
-                    norm.contains("fine") || norm.contains("transfer fee")
-                val mentionsVisaContext = norm.contains("비자") || norm.contains("visa") ||
-                    norm.contains("체류") || norm.contains("출입국") ||
-                    norm.contains("등록증")
-                mentionsMoney && mentionsVisaContext
-            },
-
-            ScamRule(
-                id = "IMM_ARC_PHISHING_LINK",
-                category = ScamCategory.IMMIGRATION_VISA,
-                weight = 45,
-                titleEn = "ARC Card / Visa Delivery Phishing Link",
-                titleKo = "외국인등록증 / 비자 수령 사칭 피싱 링크",
-                explanationEn = "Claims your ARC card or visa is ready/issued and provides an external link. Official ARC cards are issued in person or via registered post, never through web links.",
-                explanationKo = "외국인등록증(ARC)이나 비자가 발급되었다며 외부 링크 접속을 유도합니다. 출입국은 웹 링크로 카드를 배송하거나 확인시키지 않습니다."
-            ) { norm, orig ->
-                val mentionsVisaOrArc = norm.contains("arc") || norm.contains("외국인등록증") ||
-                    norm.contains("alien registration") || norm.contains("체류자격") ||
-                    norm.contains("비자") || norm.contains("visa") || norm.contains("immigration") ||
-                    norm.contains("hikorea") || norm.contains("하이코리아")
-                val hasLinkOrClick = hasUrl(orig) || norm.contains("click to check") ||
-                    norm.contains("click here") || norm.contains("check here") ||
-                    norm.contains("클릭") || norm.contains("확인 링크")
-                mentionsVisaOrArc && hasLinkOrClick
-            },
-
-            ScamRule(
-                id = "IMM_ARC_FEE_PAYMENT_DEMAND",
-                category = ScamCategory.IMMIGRATION_VISA,
-                weight = 45,
-                titleEn = "ARC / Immigration Fee Demand in Message",
-                titleKo = "외국인등록증 / 비자 수수료 송금·결제 요구",
-                explanationEn = "Demands paying money or fees (in won/krw/cash) for ARC card delivery or visa issuance via text. Official fees are never collected via unverified text links.",
-                explanationKo = "외국인등록증 발급이나 비자 처리를 핑계로 문자메시지를 통해 원화(won) 입금이나 결제를 요구합니다."
-            ) { norm, _ ->
-                val mentionsVisaOrArc = norm.contains("arc") || norm.contains("외국인등록증") ||
-                    norm.contains("alien registration") || norm.contains("비자") ||
-                    norm.contains("visa") || norm.contains("immigration") ||
-                    norm.contains("체류")
-                val mentionsPayment = norm.contains("pay") || norm.contains("won") ||
-                    norm.contains("krw") || norm.contains("fee") ||
-                    norm.contains("cost") || norm.contains("deposit") ||
-                    norm.contains("결제") || norm.contains("납부") ||
-                    norm.contains("송금") || norm.contains("입금") ||
-                    norm.contains("원")
-                mentionsVisaOrArc && mentionsPayment
-            },
-
-            ScamRule(
-                id = "GOV_NON_OFFICIAL_DOMAIN_SMISHING",
-                category = ScamCategory.IMMIGRATION_VISA,
-                weight = 50,
-                titleEn = "Fake Government / ARC Unofficial Domain Smishing",
-                titleKo = "공공기관 / 외국인등록증 사칭 비공식 도메인 스미싱",
-                explanationEn = "Mentions ARC, immigration, police, or government services with an unofficial domain. South Korean government websites strictly use '.go.kr'.",
-                explanationKo = "외국인등록증, 출입국, 공공기관을 사칭하면서 공식 정부 도메인(.go.kr)이 아닌 일반 사설 도메인(.com, .net, .xyz 등) 링크를 제공합니다."
-            ) { norm, orig ->
-                val mentionsGovOrArc = norm.contains("arc") || norm.contains("외국인등록증") ||
-                    norm.contains("alien registration") || norm.contains("immigration") ||
-                    norm.contains("출입국") || norm.contains("비자") || norm.contains("visa") ||
-                    norm.contains("police") || norm.contains("경찰") || norm.contains("검찰") ||
-                    norm.contains("prosecutor") || norm.contains("court") || norm.contains("법원")
-                val hasLink = hasUrl(orig)
-                val isOfficialGoKr = orig.contains(".go.kr", ignoreCase = true) || orig.contains(".kr/go/", ignoreCase = true)
-                mentionsGovOrArc && hasLink && !isOfficialGoKr
-            },
-
-            // --- LAW ENFORCEMENT & VOICE PHISHING ---
-            ScamRule(
-                id = "GOV_PROSECUTOR_POLICE_IMPERSONATION",
-                category = ScamCategory.GOVERNMENT_IMPERSONATION,
-                weight = 35,
-                titleEn = "Prosecution / Police Agency Impersonation",
-                titleKo = "검찰 / 경찰 수사기관 사칭",
-                explanationEn = "Claims to be a prosecutor, criminal investigator, or police officer.",
-                explanationKo = "서울중앙지검 검사, 형사, 수사관 등을 사칭하여 권위를 내세웁니다."
-            ) { norm, _ ->
-                norm.contains("서울중앙지검") || norm.contains("대검찰청") ||
-                    norm.contains("중앙지검") || norm.contains("검찰청") ||
-                    norm.contains("수사관") || norm.contains("경찰청") ||
-                    norm.contains("금융감독원") || norm.contains("금감원") ||
-                    norm.contains("prosecutor") || norm.contains("prosecution office")
-            },
-
-            ScamRule(
-                id = "GOV_CRIME_LAUNDERING_ACCUSATION",
-                category = ScamCategory.GOVERNMENT_IMPERSONATION,
-                weight = 45,
-                titleEn = "Crime / Money Laundering Allegation",
-                titleKo = "대포통장 / 자금세탁 범죄 연루 협박",
-                explanationEn = "Falsely accuses your identity or bank account of being used in financial crimes.",
-                explanationKo = "귀하의 명의나 계좌가 대포통장, 자금세탁 등 대형 금융 범죄에 연루되었다고 주장합니다."
-            ) { norm, _ ->
-                norm.contains("대포통장") || norm.contains("자금세탁") ||
-                    norm.contains("금융범죄") || norm.contains("사기사건 연루") ||
-                    norm.contains("범죄 연루") || norm.contains("계좌 동결") ||
-                    norm.contains("명의도용") || norm.contains("money laundering") ||
-                    norm.contains("criminal investigation")
-            },
-
-            ScamRule(
-                id = "GOV_SAFE_ACCOUNT_DEMAND",
-                category = ScamCategory.GOVERNMENT_IMPERSONATION,
-                weight = 50,
-                titleEn = "Safe Custody Account Transfer Demand",
-                titleKo = "국가안전계좌 송금 유도 (보이스피싱 전형)",
-                explanationEn = "Demands transferring money to a 'government safe account' for verification or protection.",
-                explanationKo = "자산 보호나 검증을 핑계로 국가안전계좌, 임시 예치 계좌로 자금 송금을 요구합니다."
-            ) { norm, _ ->
-                norm.contains("국가안전계좌") || norm.contains("안전계좌") ||
-                    norm.contains("안전 계좌") || norm.contains("예치금") ||
-                    norm.contains("safe asset account") || norm.contains("safe account") ||
-                    (norm.contains("계좌") && norm.contains("전액 송금"))
-            },
-
-            ScamRule(
-                id = "GOV_ARREST_SECRECY_COERCION",
-                category = ScamCategory.GOVERNMENT_IMPERSONATION,
-                weight = 40,
-                titleEn = "Arrest Warrant & Secrecy Coercion",
-                titleKo = "구속영장 발부 및 비밀 유지 강요",
-                explanationEn = "Threatens immediate arrest warrant and forbids hanging up or telling third parties.",
-                explanationKo = "구속영장 발부를 협박하거나 통화 종료 금지, 제3자 발설 금지를 강요합니다."
-            ) { norm, _ ->
-                norm.contains("구속영장") || norm.contains("체포영장") ||
-                    norm.contains("비밀 엄수") || norm.contains("전화 끊지 마") ||
-                    norm.contains("주변에 알리면") || norm.contains("도청") ||
-                    norm.contains("arrest warrant") || norm.contains("do not hang up")
-            },
-
-            // --- ILLEGAL PART-TIME JOBS & ACCOUNT RENTAL ---
-            ScamRule(
-                id = "JOB_BANK_ACCOUNT_RENTAL",
-                category = ScamCategory.ILLEGAL_PART_TIME_JOB,
-                weight = 50,
-                titleEn = "Bank Account / Debit Card Rental Solicitation",
-                titleKo = "통장 / 체크카드 대여·양도 요구 (전자금융거래법 위반)",
-                explanationEn = "Offering large cash payments to rent or borrow your bank account, passbook, or debit card.",
-                explanationKo = "일당 50~100만원 등 고수익을 미끼로 통장, 체크카드 대여 및 양도를 유혹합니다."
-            ) { norm, _ ->
-                val mentionsAccount = norm.contains("통장 대여") || norm.contains("통장 임대") ||
-                    norm.contains("체크카드 대여") || norm.contains("카드 전달") ||
-                    norm.contains("계좌 대여") || norm.contains("계좌 양도") ||
-                    norm.contains("명의 대여") || norm.contains("rent account") ||
-                    norm.contains("rent bank card")
-                val mentionsPay = norm.contains("일당") || norm.contains("수수료") ||
-                    norm.contains("고수익") || norm.contains("고액") ||
-                    norm.contains("100만") || norm.contains("50만") ||
-                    norm.contains("daily pay")
-                mentionsAccount || (norm.contains("체크카드") && mentionsPay)
-            },
-
-            ScamRule(
-                id = "JOB_CASH_COURIER_MULE",
-                category = ScamCategory.ILLEGAL_PART_TIME_JOB,
-                weight = 50,
-                titleEn = "Cash Courier / Money Mule Recruitment",
-                titleKo = "현금 수거책 / 전달책 모집 (보이스피싱 공범)",
-                explanationEn = "Recruiting individuals to withdraw cash, collect funds from strangers, or transfer envelopes.",
-                explanationKo = "단순 심부름 명목으로 낯선 사람에게 현금을 받아 전달하거나 인출하는 일을 시킵니다."
-            ) { norm, _ ->
-                norm.contains("현금 수거") || norm.contains("현금 전달") ||
-                    norm.contains("수거책") || norm.contains("전달책") ||
-                    norm.contains("현금 인출 알바") || norm.contains("외화 송금 대행") ||
-                    norm.contains("cash courier") || norm.contains("cash collection job")
-            },
-
-            ScamRule(
-                id = "JOB_FOREIGN_STUDENT_BAIT",
-                category = ScamCategory.ILLEGAL_PART_TIME_JOB,
-                weight = 25,
-                titleEn = "Unrealistic High-Pay Student Job Bait",
-                titleKo = "외국인 유학생 대상 고수익 미끼 알바",
-                explanationEn = "Offers easy high daily pay claiming no visa verification or experience required.",
-                explanationKo = "비자 확인 없음, 단순 업무, 당일 지급 고수익을 내세워 유학생을 유인합니다."
-            ) { norm, _ ->
-                val foreignStudent = norm.contains("외국인") || norm.contains("유학생") ||
-                    norm.contains("비자 무관") || norm.contains("foreign student") ||
-                    norm.contains("no visa check")
-                val highPay = norm.contains("고수익") || norm.contains("고액 알바") ||
-                    norm.contains("당일 지급") || norm.contains("daily cash") ||
-                    norm.contains("easy money")
-                foreignStudent && highPay
-            },
-
-            // --- DELIVERY & CUSTOMS SMISHING ---
-            ScamRule(
-                id = "DEL_ADDRESS_ISSUE_MALICIOUS_LINK",
-                category = ScamCategory.DELIVERY_CUSTOMS_SMISHING,
-                weight = 45,
-                titleEn = "Delivery Address Failure with Link",
-                titleKo = "택배 배송지 오류 사칭 스미싱 링크",
-                explanationEn = "Claims package delivery failed due to address error and provides an external link.",
-                explanationKo = "주소지 불명, 도로명 오류 등으로 배송이 불가하다며 외부 링크 접속을 유도합니다."
-            ) { norm, orig ->
-                val mentionsDelivery = norm.contains("택배") || norm.contains("우체국") ||
-                    norm.contains("cj대한통운") || norm.contains("배송지") ||
-                    norm.contains("주소지") || norm.contains("미수령") ||
-                    norm.contains("delivery") || norm.contains("parcel")
-                val mentionsAddressError = norm.contains("오류") || norm.contains("불명") ||
-                    norm.contains("불일치") || norm.contains("반송") ||
-                    norm.contains("failed") || norm.contains("address error")
-                val containsLink = hasUrl(orig)
-                mentionsDelivery && (mentionsAddressError || containsLink) && containsLink
-            },
-
-            ScamRule(
-                id = "DEL_CUSTOMS_TAX_HELD",
-                category = ScamCategory.DELIVERY_CUSTOMS_SMISHING,
-                weight = 35,
-                titleEn = "Customs Clearance Fee Smishing",
-                titleKo = "통관 보류 / 관세 미납 사칭 스미싱",
-                explanationEn = "Claims an overseas package is held at customs for tax payment or clearance code verification.",
-                explanationKo = "해외 특송 통관 보류, 관세 미납 등을 이유로 링크 클릭이나 과금을 유도합니다."
-            ) { norm, orig ->
-                val mentionsCustoms = norm.contains("통관") || norm.contains("관세") ||
-                    norm.contains("개인통관고유부호") || norm.contains("세관") ||
-                    norm.contains("customs") || norm.contains("clearance")
-                mentionsCustoms && (hasUrl(orig) || norm.contains("미납") || norm.contains("보류"))
-            },
-
-            ScamRule(
-                id = "DEL_MALICIOUS_APK_LINK",
-                category = ScamCategory.DELIVERY_CUSTOMS_SMISHING,
-                weight = 50,
-                titleEn = "Malicious APK / App Download Link",
-                titleKo = "악성 앱 (.apk) 다운로드 링크 감지",
-                explanationEn = "Contains a link to download an Android APK application file directly.",
-                explanationKo = "문자 메시지에 안드로이드 앱 설치 파일(.apk) 다운로드 링크가 포함되어 있습니다."
-            ) { norm, orig ->
-                norm.contains(".apk") || orig.contains(".apk", ignoreCase = true)
-            },
-
-            // --- MESSENGER PHISHING / FAMILY IMPERSONATION ---
-            ScamRule(
-                id = "MSG_BROKEN_PHONE_SCREEN",
-                category = ScamCategory.MESSENGER_PHISHING,
-                weight = 40,
-                titleEn = "Broken Phone Screen Excuse",
-                titleKo = "핸드폰 액정 파손 핑계 (메신저 피싱)",
-                explanationEn = "Claims phone screen is broken or microphone is broken so they cannot speak on phone.",
-                explanationKo = "액정이 깨져서 전화 통화가 안 된다는 핑계로 오직 메신저로만 대화를 유도합니다."
-            ) { norm, _ ->
-                norm.contains("액정 깨져") || norm.contains("액정 파손") ||
-                    norm.contains("폰 고장") || norm.contains("통화가 안 돼") ||
-                    norm.contains("통화 안돼") || norm.contains("전화 안돼") ||
-                    norm.contains("phone broken") || norm.contains("screen broken") ||
-                    norm.contains("can't call right now")
-            },
-
-            ScamRule(
-                id = "MSG_GIFT_CARD_PIN_REQUEST",
-                category = ScamCategory.MESSENGER_PHISHING,
-                weight = 50,
-                titleEn = "Urgent Gift Card / Voucher Purchase Demand",
-                titleKo = "구글 기프트카드 / 상품권 핀번호 요구",
-                explanationEn = "Urges purchasing Google Play gift cards or cultural vouchers and sending the PIN codes.",
-                explanationKo = "급한 인증이나 결제를 핑계로 구글 기프트카드, 문화상품권 구매 후 핀번호 전송을 요구합니다."
-            ) { norm, _ ->
-                val mentionsGiftCard = norm.contains("기프트카드") || norm.contains("구글플레이") ||
-                    norm.contains("문화상품권") || norm.contains("해피머니") ||
-                    norm.contains("gift card") || norm.contains("google play")
-                val mentionsPinOrBuy = norm.contains("핀번호") || norm.contains("바코드") ||
-                    norm.contains("구매해") || norm.contains("사다줘") ||
-                    norm.contains("pin number") || norm.contains("buy")
-                mentionsGiftCard && mentionsPinOrBuy
-            },
-
-            ScamRule(
-                id = "MSG_ID_CREDIT_CARD_PHOTO",
-                category = ScamCategory.MESSENGER_PHISHING,
-                weight = 45,
-                titleEn = "ID / Credit Card Photo Request",
-                titleKo = "외국인등록증 / 신분증·신용카드 사진 전송 요구",
-                explanationEn = "Asking to take a picture of your ID card, ARC, or credit card and send it via chat.",
-                explanationKo = "급한 본인 확인을 빙자하여 외국인등록증 앞뒤 사진, 신용카드 사진 촬영 전송을 요구합니다."
-            ) { norm, _ ->
-                val mentionsPhoto = norm.contains("사진 찍어") || norm.contains("사진 보내") ||
-                    norm.contains("찍어서 보내") || norm.contains("send photo") ||
-                    norm.contains("picture of")
-                val mentionsCardOrId = norm.contains("신분증") || norm.contains("외국인등록증") ||
-                    norm.contains("신용카드") || norm.contains("보안카드") ||
-                    norm.contains("id card") || norm.contains("arc card")
-                mentionsPhoto && mentionsCardOrId
-            },
-
-            // --- FINANCIAL LOAN & ADVANCE FEE SCAMS ---
-            ScamRule(
-                id = "LOAN_ADVANCE_FEE_DEMAND",
-                category = ScamCategory.FINANCIAL_LOAN,
-                weight = 45,
-                titleEn = "Upfront Loan Fee / Deposit Demand",
-                titleKo = "대출 보증료 / 신용 상향비 선입금 요구",
-                explanationEn = "Demanding upfront insurance deposits or processing fees before approving a loan.",
-                explanationKo = "정부 지원 저금리 대출을 미끼로 보증보험료, 전산 작업비 등 선입금을 요구합니다."
-            ) { norm, _ ->
-                val mentionsLoan = norm.contains("대출") || norm.contains("정부지원") ||
-                    norm.contains("햇살론") || norm.contains("loan") ||
-                    norm.contains("subsidy")
-                val mentionsAdvanceFee = norm.contains("보증료") || norm.contains("선입금") ||
-                    norm.contains("신용평점") || norm.contains("공증료") ||
-                    norm.contains("수수료 선납") || norm.contains("processing fee") ||
-                    norm.contains("upfront deposit")
-                mentionsLoan && mentionsAdvanceFee
-            },
-
-            // --- GENERAL COERCION & SUSPICIOUS SHORT LINKS ---
-            ScamRule(
-                id = "GEN_SUSPICIOUS_SHORT_URL",
-                category = ScamCategory.GENERAL_SUSPICIOUS,
-                weight = 25,
-                titleEn = "Suspicious Shortened / IP Link",
-                titleKo = "의심스러운 단축 URL 또는 외부 링크",
-                explanationEn = "Contains an obfuscated URL shortener or unfamiliar domain commonly used in phishing.",
-                explanationKo = "피싱에 자주 악용되는 단축 URL(bit.ly, me2.do 등)이나 낯선 웹사이트 주소가 포함되어 있습니다."
-            ) { _, orig ->
-                hasSuspiciousShortUrl(orig)
-            },
-
-            ScamRule(
-                id = "GEN_URGENT_TIMELIMIT_PRESSURE",
-                category = ScamCategory.GENERAL_SUSPICIOUS,
-                weight = 15,
-                titleEn = "Artificial Urgent Time Pressure",
-                titleKo = "인위적 긴급 시한 압박",
-                explanationEn = "Uses artificial countdowns like 'within 2 hours' or 'today by 5 PM' to induce panic.",
-                explanationKo = "'2시간 이내', '오늘 17시까지' 등 촉박한 기한을 제시하여 이성적 판단을 방해합니다."
-            ) { norm, _ ->
-                norm.contains("시간 이내") || norm.contains("당일 즉시") ||
-                    norm.contains("즉시 처리") || norm.contains("17시까지") ||
-                    norm.contains("within 2 hours") || norm.contains("today by") ||
-                    norm.contains("urgent deadline")
-            },
-
-            // --- WHATSAPP & MESSENGER ACCOUNT TAKEOVER / TASK SCAMS ---
-            ScamRule(
-                id = "MSG_WHATSAPP_CODE_TAKEOVER",
-                category = ScamCategory.MESSENGER_PHISHING,
-                weight = 50,
-                titleEn = "WhatsApp / Messenger 6-Digit Code Theft",
-                titleKo = "카카오톡·왓츠앱 6자리 인증번호 탈취 시도",
-                explanationEn = "Falsely claiming a 6-digit WhatsApp code or OTP was sent by mistake and asking you to forward it.",
-                explanationKo = "인증번호나 6자리 왓츠앱 코드를 잘못 보냈다며 다시 알려달라고 요구하는 계정 탈취 수법입니다."
-            ) { norm, _ ->
-                val mentionsCode = norm.contains("whatsapp code") || norm.contains("whatsapp verification") ||
-                    norm.contains("6-digit code") || norm.contains("6 digit code") ||
-                    norm.contains("verification code") || norm.contains("인증번호") ||
-                    norm.contains("인증 번호") || norm.contains("otp")
-                val mentionsMistakeOrSend = norm.contains("send it back") || norm.contains("send me") ||
-                    norm.contains("wrong number") || norm.contains("accidentally sent") ||
-                    norm.contains("forward") || norm.contains("잘못 보냈") ||
-                    norm.contains("알려줘") || norm.contains("보내줘") ||
-                    norm.contains("다시 보내")
-                mentionsCode && mentionsMistakeOrSend
-            },
-
-            ScamRule(
-                id = "JOB_ONLINE_TASK_PART_TIME",
-                category = ScamCategory.ILLEGAL_PART_TIME_JOB,
-                weight = 45,
-                titleEn = "WhatsApp / Telegram Online Task Scam",
-                titleKo = "왓츠앱 / 텔레그램 온라인 리뷰·좋아요 미끼 알바",
-                explanationEn = "Unsolicited messenger offer promising high daily salary for liking videos or rating products.",
-                explanationKo = "유튜브 좋아요, 쇼핑몰 리뷰 작성 등 단순 업무로 일당 수십만원을 벌 수 있다며 유인하는 신종 사기입니다."
-            ) { norm, _ ->
-                val mentionsJobOffer = norm.contains("part time") || norm.contains("part-time") ||
-                    norm.contains("online job") || norm.contains("task job") ||
-                    norm.contains("review job") || norm.contains("like video") ||
-                    norm.contains("youtube like") || norm.contains("flexible job") ||
-                    norm.contains("daily income") || norm.contains("daily salary") ||
-                    norm.contains("간단한 알바") || norm.contains("온라인 부업")
-                val mentionsRewardsOrApp = norm.contains("whatsapp") || norm.contains("telegram") ||
-                    norm.contains("earn") || norm.contains("daily") ||
-                    norm.contains("usd") || norm.contains("krw") ||
-                    norm.contains("수익") || norm.contains("원")
-                mentionsJobOffer && mentionsRewardsOrApp
-            },
-
-            ScamRule(
-                id = "MSG_URGENT_MONEY_TRANSFER",
-                category = ScamCategory.MESSENGER_PHISHING,
-                weight = 40,
-                titleEn = "Urgent Messenger Money Demand",
-                titleKo = "메신저 긴급 금전 이체 요구",
-                explanationEn = "Urgent request to transfer money claiming an emergency while avoiding phone calls.",
-                explanationKo = "통화가 어렵다는 핑계를 대며 메신저로 급하게 돈을 송금해 달라고 요청합니다."
-            ) { norm, _ ->
-                val mentionsMoney = norm.contains("send money") || norm.contains("urgent transfer") ||
-                    norm.contains("need money") || norm.contains("wire transfer") ||
-                    norm.contains("돈 보내") || norm.contains("송금해") ||
-                    norm.contains("입금해")
-                val mentionsEmergency = norm.contains("emergency") || norm.contains("urgent") ||
-                    norm.contains("cant call") || norm.contains("cannot call") ||
-                    norm.contains("급해서") || norm.contains("통화 안돼") ||
-                    norm.contains("급한 일")
-                mentionsMoney && mentionsEmergency
-            },
-
-            ScamRule(
-                id = "GEN_PAYMENT_LINK_SMISHING",
-                category = ScamCategory.GENERAL_SUSPICIOUS,
-                weight = 40,
-                titleEn = "Unsolicited Payment Demand with External Link",
-                titleKo = "외부 링크 접속 및 송금·결제 요구",
-                explanationEn = "Direct demand to pay money or fees accompanied by an external web link.",
-                explanationKo = "문자메시지로 외부 웹 링크와 함께 특정 금액의 송금 또는 결제를 요구합니다."
-            ) { norm, orig ->
-                val mentionsPayment = norm.contains("pay") || norm.contains("have to pay") ||
-                    norm.contains("must pay") || norm.contains("결제") ||
-                    norm.contains("송금") || norm.contains("입금") ||
-                    norm.contains("납부")
-                val mentionsCurrency = norm.contains("won") || norm.contains("krw") ||
-                    norm.contains("원") || norm.contains("$") || norm.contains("usd")
-                val hasLink = hasUrl(orig)
-                mentionsPayment && mentionsCurrency && hasLink
-            },
-
-            ScamRule(
-                id = "GEN_CLICK_TO_VERIFY_CALL_TO_ACTION",
-                category = ScamCategory.GENERAL_SUSPICIOUS,
-                weight = 25,
-                titleEn = "Phishing Call-To-Action Link Hook",
-                titleKo = "클릭 유도형 피싱 링크 문구",
-                explanationEn = "Uses manipulative call-to-action phrases such as 'click to check' or 'tap to verify' with an external link.",
-                explanationKo = "'click to check', '클릭하여 확인' 등 링크 접속을 유도하는 전형적인 피싱 낚시 문구입니다."
-            ) { norm, orig ->
-                val clickHook = norm.contains("click to") || norm.contains("click here") ||
-                    norm.contains("check here") || norm.contains("tap link") ||
-                    norm.contains("클릭") || norm.contains("눌러 확인") ||
-                    norm.contains("접속하여 확인")
-                val hasLink = hasUrl(orig)
-                clickHook && hasLink
-            }
-        )
-
-        private fun hasUrl(text: String): Boolean {
-            val urlPattern = "(?i)\\b(https?://|www\\.)\\S+|\\b[a-zA-Z0-9.-]+\\.(com|net|org|kr|do|top|xyz|cc|app|me|info|site|online|club|vip|live)\\b".toRegex()
-            return urlPattern.containsMatchIn(text)
-        }
-
-        private fun hasSuspiciousShortUrl(text: String): Boolean {
-            val shortenerPattern = "(?i)(bit\\.ly|me2\\.do|tinyurl\\.com|is\\.gd|t\\.co|cutt\\.ly|rb\\.gy|vo\\.la|kko\\.to|\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3})".toRegex()
-            return shortenerPattern.containsMatchIn(text)
-        }
+        /** Convenience for callers that know they have no live connectivity. */
+        fun offline(): ScamDetectionEngine = ScamDetectionEngine(liveCheckAvailable = false)
     }
 }

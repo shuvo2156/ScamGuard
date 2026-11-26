@@ -21,6 +21,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.bridgeguard.app.MainActivity
 import com.bridgeguard.app.domain.engine.ScamDetectionEngine
 import com.bridgeguard.app.domain.model.InterceptedAlert
+import com.bridgeguard.app.domain.model.MessageClassification
 import com.bridgeguard.app.domain.model.ScamRiskLevel
 import com.bridgeguard.app.domain.repository.AlertRepository
 
@@ -215,8 +216,10 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
             // Record into live repository (both safe scans and threat alerts)
             AlertRepository.recordScan(alert)
 
-            // If a threat is detected (SUSPICIOUS or DANGEROUS), dispatch high-priority warning notification
-            if (analysis.riskLevel != ScamRiskLevel.SAFE) {
+            // If a threat is detected (SCAM or SUSPICIOUS), dispatch high-priority warning notification
+            if (analysis.classification == MessageClassification.SCAM ||
+                analysis.classification == MessageClassification.SUSPICIOUS
+            ) {
                 showWarningNotification(context, alert)
             }
 
@@ -251,7 +254,8 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val riskEmoji = if (alert.analysisResult.riskLevel == ScamRiskLevel.DANGEROUS) "🚨" else "⚠️"
+            val riskEmoji = if (alert.analysisResult.riskLevel == ScamRiskLevel.CRITICAL ||
+                alert.analysisResult.riskLevel == ScamRiskLevel.HIGH) "🚨" else "⚠️"
             val categoryTitle = alert.analysisResult.primaryCategory.displayNameEn
 
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
