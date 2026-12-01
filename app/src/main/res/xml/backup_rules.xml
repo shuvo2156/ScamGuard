@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="sharedpref" path="bridgeguard_profile_prefs.xml" />
+    <include domain="sharedpref" path="bridgeguard_exclusion_prefs.xml" />
+    <include domain="sharedpref" path="bridgeguard_lessons_prefs.xml" />
+    <include domain="sharedpref" path="bridgeguard_cloud_account_prefs.xml" />
+</full-backup-content>

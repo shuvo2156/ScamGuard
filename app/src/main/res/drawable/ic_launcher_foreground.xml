@@ -1,0 +1,58 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer Shield -->
+    <path
+        android:pathData="M54,23 L79,32.5 V52.5 C79,68.8 68.2,81.4 54,86 C39.8,81.4 29,68.8 29,52.5 V32.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="29"
+                android:startY="23"
+                android:endX="79"
+                android:endY="86">
+                <item android:offset="0.0" android:color="#FF6B63FF" />
+                <item android:offset="1.0" android:color="#FF8A4FFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Inner Shield Highlight Border -->
+    <path
+        android:pathData="M54,26.5 L75.5,34.7 V52.2 C75.5,66.4 66.2,77.6 54,81.8 C41.8,77.6 32.5,66.4 32.5,52.2 V34.7 Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#55FFFFFF"
+        android:strokeWidth="1.6" />
+
+    <!-- Dark Shield Core -->
+    <path
+        android:pathData="M54,30.5 L71.5,37.2 V52.2 C71.5,64 63.8,73.3 54,77 C44.2,73.3 36.5,64 36.5,52.2 V37.2 Z"
+        android:fillColor="#FF11172A" />
+
+    <!-- Bridge Arch Motif -->
+    <path
+        android:pathData="M41.5,56.5 C44.5,47.5 63.5,47.5 66.5,56.5"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFA78BFA"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M39.5,56.5 H68.5"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFA78BFA"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round" />
+
+    <!-- Protective Checkmark -->
+    <path
+        android:pathData="M46.5,63.5 L51.8,68.5 L62.5,57.5"
+        android:fillColor="#00000000"
+        android:strokeColor="#FF22C55E"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

@@ -8,6 +8,14 @@ package com.bridgeguard.app.domain.model
  * When live web access is unavailable the status is [LIVE_CHECK_UNAVAILABLE] and the UI must
  * say so explicitly.
  */
+data class OfficialResourceLink(
+    val labelEn: String,
+    val labelKo: String,
+    val url: String,
+    val descriptionEn: String = "",
+    val descriptionKo: String = ""
+)
+
 data class OfficialVerification(
     val status: VerificationStatus,
     val sourceNameEn: String,
@@ -21,7 +29,10 @@ data class OfficialVerification(
     val officialPortalUrl: String = "",
     val officialReferenceNoticeEn: String = "",
     val officialReferenceNoticeKo: String = "",
-    val officialHelpline: String = ""
+    val officialHelpline: String = "",
+    val officialLinks: List<OfficialResourceLink> = emptyList(),
+    val verificationChecklistEn: List<String> = emptyList(),
+    val verificationChecklistKo: List<String> = emptyList()
 )
 
 enum class VerificationStatus {

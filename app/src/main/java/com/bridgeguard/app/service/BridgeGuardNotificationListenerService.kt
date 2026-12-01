@@ -10,6 +10,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -19,12 +21,20 @@ import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.bridgeguard.app.MainActivity
+import com.bridgeguard.app.R
 import com.bridgeguard.app.domain.dedup.NotificationDeduplicator
 import com.bridgeguard.app.domain.engine.ScamDetectionEngine
 import com.bridgeguard.app.domain.model.InterceptedAlert
 import com.bridgeguard.app.domain.model.MessageClassification
+import com.bridgeguard.app.domain.model.NotificationExclusionManager
 import com.bridgeguard.app.domain.model.ScamRiskLevel
+import com.bridgeguard.app.domain.model.VisaProfileManager
 import com.bridgeguard.app.domain.repository.AlertRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 data class ExtractedNotificationContent(
     val title: String,
@@ -35,11 +45,17 @@ data class ExtractedNotificationContent(
 
 class BridgeGuardNotificationListenerService : NotificationListenerService() {
 
-    private val engine = ScamDetectionEngine()
+    private val engine = ScamDetectionEngine(liveCheckAvailable = true)
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         isServiceConnected = true
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        serviceScope.cancel()
     }
 
     override fun onListenerDisconnected() {
@@ -70,6 +86,16 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
         // 2. Drop ongoing notifications (music players, persistent services, progress meters)
         if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0 || sbn.isOngoing) return
 
+        // Respect user shield toggle
+        if (!VisaProfileManager.isAppScanEnabled(applicationContext)) return
+
+        // Record observed package so users can easily exclude monitoring/camera apps in UI
+        val friendlyName = resolveAppLabel(applicationContext, pkg)
+        NotificationExclusionManager.recordObservedApp(applicationContext, pkg, friendlyName)
+
+        // Enforce user-configured notification exclusion list (allowlist)
+        if (NotificationExclusionManager.isAppExcluded(applicationContext, pkg)) return
+
         val extras = notification.extras ?: return
 
         val extracted = extractNotification(extras)
@@ -91,13 +117,17 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
         val messageToAnalyze = freshLines.joinToString("\n").trim()
         if (messageToAnalyze.isBlank()) return
 
-        processAndAlert(
-            context = applicationContext,
-            packageName = pkg,
-            sender = sender,
-            message = messageToAnalyze,
-            engine = engine
-        )
+        val appContext = applicationContext
+        serviceScope.launch {
+            processAndAlert(
+                context = appContext,
+                packageName = pkg,
+                sender = sender,
+                message = messageToAnalyze,
+                engine = engine,
+                allowCloudFallback = true
+            )
+        }
     }
 
     companion object {
@@ -208,6 +238,14 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
             )
         }
 
+        fun resolveAppLabel(context: Context, packageName: String): String {
+            val pmLabel = runCatching {
+                val info = context.packageManager.getApplicationInfo(packageName, 0)
+                context.packageManager.getApplicationLabel(info).toString()
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+            return pmLabel ?: resolveAppName(packageName)
+        }
+
         fun resolveAppName(packageName: String): String {
             return when {
                 packageName.startsWith("com.whatsapp") -> "WhatsApp"
@@ -228,9 +266,22 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
             packageName: String,
             sender: String,
             message: String,
-            engine: ScamDetectionEngine = ScamDetectionEngine()
+            engine: ScamDetectionEngine = ScamDetectionEngine(),
+            allowCloudFallback: Boolean = false
         ): InterceptedAlert {
-            val analysis = engine.analyze(message)
+            val visaCategory = VisaProfileManager.getVisaCategory(context)
+            val visaBoost = VisaProfileManager.isVisaBoostEnabled(context)
+
+            // Content-level guard before running network fallback so duplicates do not trigger extra API calls.
+            val shouldRecord = !VisaProfileManager.isSilentDedupEnabled(context) ||
+                NotificationDeduplicator.shouldRecord(packageName, sender, message)
+
+            val analysis = if (allowCloudFallback && shouldRecord) {
+                engine.analyzeWithCloudFallback(message, visaCategory, visaBoost)
+            } else {
+                engine.analyze(message, visaCategory, visaBoost)
+            }
+
             val appName = resolveAppName(packageName)
             val alert = InterceptedAlert(
                 packageName = packageName,
@@ -240,20 +291,29 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
                 analysisResult = analysis
             )
 
-            // Second, content-level guard: identical notifications re-posted by the app
-            // (or by a different entry point) are recorded and notified only once.
-            if (!NotificationDeduplicator.shouldRecord(packageName, sender, message)) {
+            if (!shouldRecord) {
                 return alert
             }
 
-            // Record into live repository (both safe scans and threat alerts)
-            AlertRepository.recordScan(alert)
+            // Record into live repository on the main thread (Compose state) and alert if needed
+            val dispatchResult = {
+                if (analysis.classification != MessageClassification.LEGITIMATE ||
+                    VisaProfileManager.isSafeLogsEnabled(context)
+                ) {
+                    AlertRepository.recordScan(alert)
+                }
 
-            // If a threat is detected (SCAM or SUSPICIOUS), dispatch high-priority warning notification
-            if (analysis.classification == MessageClassification.SCAM ||
-                analysis.classification == MessageClassification.SUSPICIOUS
-            ) {
-                showWarningNotification(context, alert)
+                // If a threat is detected (SCAM or SUSPICIOUS), dispatch high-priority warning notification
+                if (analysis.classification == MessageClassification.SCAM ||
+                    analysis.classification == MessageClassification.SUSPICIOUS
+                ) {
+                    showWarningNotification(context, alert)
+                }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                dispatchResult()
+            } else {
+                Handler(Looper.getMainLooper()).post(dispatchResult)
             }
 
             return alert
@@ -300,7 +360,7 @@ class BridgeGuardNotificationListenerService : NotificationListenerService() {
             val categoryTitle = alert.analysisResult.primaryCategory.displayNameEn
 
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setSmallIcon(R.drawable.ic_shield_notification)
                 .setContentTitle("$riskEmoji [BridgeGuard Warning] $categoryTitle")
                 .setContentText("Detected from ${alert.appName}: Do not tap links or send money!")
                 .setStyle(

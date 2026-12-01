@@ -2,6 +2,7 @@ package com.bridgeguard.app.domain.training
 
 import com.bridgeguard.app.domain.model.EmergencyContact
 import com.bridgeguard.app.domain.model.ScamCategory
+import com.bridgeguard.app.domain.model.StudentVisaCategory
 
 object TrainingRepository {
 
@@ -599,4 +600,301 @@ object TrainingRepository {
             adviceKo = advKo
         )
     }
+
+    val lessons: List<ScamLesson> = listOf(
+        ScamLesson(
+            id = "LESSON_ARC_IMMIGRATION",
+            lessonNumber = 1,
+            durationMinutes = 2,
+            category = ScamCategory.IMMIGRATION_VISA,
+            targetVisas = listOf(StudentVisaCategory.D2_UNIVERSITY, StudentVisaCategory.D4_LANGUAGE, StudentVisaCategory.D10_JOB_SEEKER),
+            titleEn = "Immigration & ARC Phishing Anatomy",
+            titleKo = "출입국·외국인등록증(ARC) 사칭 사기 해부",
+            subtitleEn = "Spot fake +82-1345 texts, HiKorea lookalike links & deportation threats",
+            subtitleKo = "위조된 1345 문자, 가짜 하이코리아 링크 및 강제출국 협박 구별하기",
+            overviewEn = "Scammers exploit international students' fear of losing their Korean visa. They spoof caller ID 1345 or claim your ARC card is suspended or requires a delivery/penalty fee via an external link.",
+            overviewKo = "사기범들은 외국인 유학생의 비자 취소 공포를 악용합니다. 1345 번호를 사칭하거나 외국인등록증(ARC) 정지·수수료 납부를 이유로 가짜 링크 접속을 유도합니다.",
+            sampleScamMessage = "[Korea Immigration] Your ARC card is suspended due to unverified address. Pay 10,000 KRW fee & verify within 2 hours at https://hikorea-verify.example.com or face deportation.",
+            clues = listOf(
+                LessonClue(
+                    triggerText = "within 2 hours / face deportation",
+                    clueTitleEn = "Artificial Urgency & Deportation Threat",
+                    clueTitleKo = "인위적 시간 압박 및 강제출국 협박",
+                    explanationEn = "Korean Immigration never threatens immediate deportation by SMS. Official decisions are sent by certified mail (등기우편) with formal hearing rights.",
+                    explanationKo = "출입국관리사무소는 문자로 즉시 강제출국을 통보하지 않으며, 반드시 공식 서면 등기우편과 소명 절차를 거칩니다."
+                ),
+                LessonClue(
+                    triggerText = "hikorea-verify.example.com",
+                    clueTitleEn = "Non-Official Domain (Not .go.kr)",
+                    clueTitleKo = "비공식 사칭 도메인 (.go.kr 아님)",
+                    explanationEn = "Authentic Korean government portals ALWAYS end with '.go.kr' (e.g., hikorea.go.kr). Any '.com', '.net', or shortened URL claiming to be Immigration is fake.",
+                    explanationKo = "대한민국 정부 공식 사이트는 반드시 '.go.kr'(예: hikorea.go.kr)로 끝납니다. .com이나 단축 URL은 100% 가짜입니다."
+                ),
+                LessonClue(
+                    triggerText = "Pay 10,000 KRW fee",
+                    clueTitleEn = "Chat/SMS Payment Demand",
+                    clueTitleKo = "문자 링크를 통한 수수료·범칙금 요구",
+                    explanationEn = "Immigration offices never demand fee transfers or card details via text links.",
+                    explanationKo = "출입국 공무원은 문자나 메신저 링크를 통해 수수료나 범칙금 결제를 요구하지 않습니다."
+                )
+            ),
+            visaLawImpactEn = "Under the Immigration Control Act, visa status changes require written certified notification. Never click links or pay fines by SMS—hang up and call 1345 directly.",
+            visaLawImpactKo = "출입국관리법상 체류자격 변동은 서면 송달이 원칙입니다. 의심 시 즉시 전화를 끊고 외국인종합안내센터(1345)로 직접 확인하세요.",
+            checkQuestionEn = "You receive an SMS claiming your ARC is suspended with a link 'hikorea-check.com'. What is your first clue it's a scam?",
+            checkQuestionKo = "ARC가 정지되었다며 'hikorea-check.com' 링크가 포함된 문자를 받았습니다. 사기임을 알 수 있는 첫 번째 단서는?",
+            checkOptionsEn = listOf(
+                "A) Genuine Korean government sites always end in .go.kr, never .com.",
+                "B) It didn't include your passport photo.",
+                "C) Real Immigration texts only arrive at midnight."
+            ),
+            checkOptionsKo = listOf(
+                "A) 대한민국 정부 공식 사이트는 항상 .go.kr로 끝나며 .com을 쓰지 않는다.",
+                "B) 여권 사진이 첨부되지 않았기 때문이다.",
+                "C) 출입국 문자는 자정에만 발송되기 때문이다."
+            ),
+            checkCorrectIndex = 0,
+            checkExplanationEn = "Spot on! Official Korean Immigration portals use hikorea.go.kr or immigration.go.kr. Lookalike .com links are always phishing traps.",
+            checkExplanationKo = "정확합니다! 공식 출입국 포털은 hikorea.go.kr 등 .go.kr 도메인만 사용합니다."
+        ),
+
+        ScamLesson(
+            id = "LESSON_VISA_WORK_TRAPS",
+            lessonNumber = 2,
+            durationMinutes = 3,
+            category = ScamCategory.ILLEGAL_PART_TIME_JOB,
+            targetVisas = listOf(StudentVisaCategory.D4_LANGUAGE, StudentVisaCategory.D2_UNIVERSITY),
+            titleEn = "Student Visa Work Rules & Mule Traps",
+            titleKo = "비자별 아르바이트 규정과 대포통장 함정",
+            subtitleEn = "Why D-4 & D-2 students get trapped in 'no visa needed' cash & card jobs",
+            subtitleKo = "D-4·D-2 유학생을 노리는 '비자 무관 고액 알바'와 현금 수거책의 진실",
+            overviewEn = "Fraudsters post 'no visa needed, 300k-1M KRW daily' jobs in student chats. Under Korean law, D-4 students cannot work at all during their first 6 months, and D-2 students must get an Immigration Part-Time Work Permit (시간제취업 허가). Lending your bank card or collecting cash makes you a criminal accomplice.",
+            overviewKo = "사기범들은 유학생 채팅방에 '비자 무관·당일 30~100만원 지급' 공고를 올립니다. D-4 학생은 입국 6개월간 취업이 전면 금지되며, D-2 학생도 시간제취업 허가가 필수입니다. 통장 대여나 현금 전달 알바는 즉시 범죄 공범으로 처벌됩니다.",
+            sampleScamMessage = "[외국인 유학생 환영] 비자 무관·입국 6개월 이내도 가능! 미사용 체크카드 3일 대여 또는 서류 봉투 전달 알바 일당 50만원 즉시 지급. 텔레그램 @fastjob_kr",
+            clues = listOf(
+                LessonClue(
+                    triggerText = "비자 무관 / 입국 6개월 이내도 가능",
+                    clueTitleEn = "Illegal Visa Rule Bypass",
+                    clueTitleKo = "출입국 법령 위반 유인 ('비자 무관')",
+                    explanationEn = "Any employer claiming 'no visa or permit needed' is inviting you to break Immigration Control Act Art. 18, risking deportation.",
+                    explanationKo = "'비자 무관'·'허가 불필요'는 출입국관리법 제18조 위반을 유도하는 불법 공고입니다."
+                ),
+                LessonClue(
+                    triggerText = "체크카드 대여 / 서류 봉투 전달",
+                    clueTitleEn = "Mule Account / Cash Courier Signal",
+                    clueTitleKo = "대포통장·보이스피싱 현금 수거책 징후",
+                    explanationEn = "Renting your card lets criminals launder stolen funds; delivering cash envelopes makes you the face caught on CCTV.",
+                    explanationKo = "카드를 빌려주면 대포통장으로, 현금을 전달하면 CCTV에 찍히는 현금 수거책 공범이 됩니다."
+                ),
+                LessonClue(
+                    triggerText = "텔레그램 @fastjob_kr",
+                    clueTitleEn = "Encrypted Off-Platform Contact",
+                    clueTitleKo = "텔레그램 등 익명 메신저 연락 유도",
+                    explanationEn = "Legitimate Korean employers sign written labor contracts and never recruit purely via anonymous Telegram handles.",
+                    explanationKo = "합법적 고용주는 근로계약서와 시간제취업 확인서를 작성하며 익명 텔레그램으로만 일하지 않습니다."
+                )
+            ),
+            visaLawImpactEn = "D-4 students: 0 work hours allowed in first 6 months. D-2 students: max 20–30 hrs/week ONLY with Immigration permit. Card lending violates Electronic Financial Transactions Act Art. 6 (up to 5 years prison + deportation).",
+            visaLawImpactKo = "D-4는 6개월간 취업 불가, D-2는 허가 필수입니다. 통장·카드 대여는 전자금융거래법 제6조 위반(징역 최대 5년 + 강제퇴거)입니다.",
+            checkQuestionEn = "A recruiter tells a D-4 Language Trainee in month 2: 'No work permit is needed if we pay you cash daily.' What is true?",
+            checkQuestionKo = "입국 2개월 차 D-4 어학연수생에게 모집자가 '현금 일당이라 시간제취업 허가가 필요 없다'고 말합니다. 사실은?",
+            checkOptionsEn = listOf(
+                "A) It is illegal for D-4 students to work in the first 6 months and is likely a scam courier trap.",
+                "B) Cash jobs under 500,000 KRW are automatically exempt from Korean visa law.",
+                "C) It is safe as long as the recruiter pays via KakaoPay."
+            ),
+            checkOptionsKo = listOf(
+                "A) D-4 입국 6개월 이내 취업은 전면 불법이며 보이스피싱 수거책 함정일 가능성이 매우 높다.",
+                "B) 50만원 이하 현금 알바는 비자법 예외로 허용된다.",
+                "C) 카카오페이로 받으면 출입국에 기록이 남지 않아 안전하다."
+            ),
+            checkCorrectIndex = 0,
+            checkExplanationEn = "Correct! No work is permitted for D-4 holders in their first 6 months, regardless of cash or bank transfer.",
+            checkExplanationKo = "정답입니다! 현금 지급 여부와 무관하게 D-4 입국 후 6개월간은 모든 취업 활동이 금지됩니다."
+        ),
+
+        ScamLesson(
+            id = "LESSON_SAFE_ACCOUNT",
+            lessonNumber = 3,
+            durationMinutes = 2,
+            category = ScamCategory.GOVERNMENT_IMPERSONATION,
+            targetVisas = listOf(StudentVisaCategory.D2_UNIVERSITY, StudentVisaCategory.D4_LANGUAGE, StudentVisaCategory.D10_JOB_SEEKER, StudentVisaCategory.E7_GRADUATE_WORKER),
+            titleEn = "Prosecutor & 'Safe Account' Extortion",
+            titleKo = "검찰·경찰 사칭 '국가안전계좌' 보이스피싱",
+            subtitleEn = "Recognize fake warrants, secrecy demands & the non-existent Safe Account",
+            subtitleKo = "가짜 구속영장, 비밀 유지 강요 및 존재하지 않는 '안전계좌' 구별법",
+            overviewEn = "Voice phishers impersonate Seoul Central District Prosecutors or Financial Supervisory Service (FSS) agents. They intimidate foreign students by claiming their bank account was used for money laundering and order transfers to a 'Safe Account' (국가안전계좌).",
+            overviewKo = "보이스피싱 조직은 서울중앙지검 검사나 금감원 직원을 사칭해 유학생 명의 대포통장이 범죄에 연루됐다고 겁을 준 뒤, 결백을 증명하려면 '국가안전계좌'로 전액 이체하라고 강요합니다.",
+            sampleScamMessage = "[서울중앙지검] 귀하 계좌가 자금세탁에 연루되었습니다. 구속영장 집행 전 금융감독원 '국가안전계좌'로 예금을 이체하세요. 비밀 수사 중이니 학교나 친구에게 알리지 마세요.",
+            clues = listOf(
+                LessonClue(
+                    triggerText = "국가안전계좌 (Safe Account)",
+                    clueTitleEn = "Fictional 'Safe Account' Term",
+                    clueTitleKo = "대한민국에 없는 '국가안전계좌' 언급",
+                    explanationEn = "Korean Police, Prosecutors, and the FSS NEVER operate 'safe custody accounts'. That phrase is a 100% scam marker.",
+                    explanationKo = "경찰·검찰·금감원에는 안전계좌라는 제도 자체가 존재하지 않습니다. 이 단어가 나오면 100% 사기입니다."
+                ),
+                LessonClue(
+                    triggerText = "학교나 친구에게 알리지 마세요",
+                    clueTitleEn = "Isolation & Secrecy Command",
+                    clueTitleKo = "주변 고립 및 비밀 유지 강요",
+                    explanationEn = "Scammers forbid you from calling friends, professors, or 112 so nobody can warn you before you transfer money.",
+                    explanationKo = "피해자가 교수님·친구·경찰(112)에게 물어봐서 사기임을 눈치채지 못하도록 통화를 끊지 못하게 막습니다."
+                )
+            ),
+            visaLawImpactEn = "Real Korean prosecutors never execute warrants over KakaoTalk or demand wire transfers. Verify any investigation by hanging up and calling 1301 (Prosecution) or 010-3570-8242 (SPO Voice Phishing Center).",
+            visaLawImpactKo = "실제 수사기관은 카카오톡으로 영장을 보내거나 계좌 이체를 요구하지 않습니다. 전화를 끊고 1301 또는 대검 찐센터(010-3570-8242)로 확인하세요.",
+            checkQuestionEn = "A caller sends a photo of a prosecutor badge on KakaoTalk and asks you to move savings to an FSS Safe Account. What should you do?",
+            checkQuestionKo = "카카오톡으로 검사 신분증 사진을 보내며 금감원 안전계좌로 예금을 옮기라고 합니다. 올바른 대처는?",
+            checkOptionsEn = listOf(
+                "A) Hang up immediately—Korean authorities never use Safe Accounts or verify innocence via transfers.",
+                "B) Transfer half the money first to test if the badge is genuine.",
+                "C) Stay on the line and walk to an ATM as instructed."
+            ),
+            checkOptionsKo = listOf(
+                "A) 즉시 전화를 끊는다. 한국 수사기관은 안전계좌나 이체를 절대 요구하지 않는다.",
+                "B) 절반만 먼저 송금해 보고 진짜인지 확인한다.",
+                "C) 전화를 유지한 채 안내받은 ATM으로 이동한다."
+            ),
+            checkCorrectIndex = 0,
+            checkExplanationEn = "Correct! Badge photos on KakaoTalk are easily forged, and 'Safe Accounts' do not exist in Korea.",
+            checkExplanationKo = "정답입니다! 메신저 신분증 사진은 모두 위조이며, 안전계좌는 존재하지 않습니다."
+        ),
+
+        ScamLesson(
+            id = "LESSON_SMISHING_URLS",
+            lessonNumber = 4,
+            durationMinutes = 2,
+            category = ScamCategory.PHISHING_CREDENTIAL,
+            targetVisas = listOf(StudentVisaCategory.D2_UNIVERSITY, StudentVisaCategory.D4_LANGUAGE, StudentVisaCategory.D10_JOB_SEEKER, StudentVisaCategory.E7_GRADUATE_WORKER),
+            titleEn = "Smishing Links, Fake Brands & APKs",
+            titleKo = "스미싱 링크, 가짜 브랜드 도메인 & 악성 APK",
+            subtitleEn = "Spot typo-squatting (copunggo.com), fake bank alerts & .apk malware",
+            subtitleKo = "유사 도메인(copunggo.com), 계좌 정지 피싱 및 .apk 설치 유도 차단",
+            overviewEn = "Smishing messages lure victims with urgent bank suspension alerts, parcel redelivery errors, or small 2,000 KRW gift vouchers. They use typo-squatted domains (like copunggo.com instead of coupang.com) or direct .apk downloads that hijack SMS OTP codes.",
+            overviewKo = "스미싱 문자는 '계좌 일시정지 본인인증', '택배 주소 오류', '2000원 무료 상품권' 등을 미끼로 교묘한 가짜 도메인(예: copunggo.com)이나 악성 앱(.apk) 설치를 유도해 문자 인증번호를 탈취합니다.",
+            sampleScamMessage = "URGENT: Your bank account has been temporarily suspended due to suspicious activity. Verify your identity immediately: http://secure-bank-verify.example.com",
+            clues = listOf(
+                LessonClue(
+                    triggerText = "http://secure-bank-verify.example.com",
+                    clueTitleEn = "Unverified Lookalike Domain",
+                    clueTitleKo = "공인 은행이 아닌 위조 도메인",
+                    explanationEn = "Korean banks only use verified official domains (kbstar.com, shinhan.com, hanabank.com, wooribank.com, kakaobank.com) and direct users to their official app.",
+                    explanationKo = "한국 은행은 문자에 외부 로그인 링크를 보내지 않습니다. 반드시 공식 은행 앱을 직접 열어 확인하세요."
+                ),
+                LessonClue(
+                    triggerText = "Verify your identity immediately",
+                    clueTitleEn = "Credential Harvesting Hook",
+                    clueTitleKo = "긴급 본인인증·비밀번호 탈취 유도",
+                    explanationEn = "Phishing pages ask for your banking ID, password, security card, or OTP to drain your account.",
+                    explanationKo = "링크를 누르면 아이디, 비밀번호, 보안카드 번호, OTP 입력을 요구하여 자금을 탈취합니다."
+                )
+            ),
+            visaLawImpactEn = "If you install an unknown .apk file from SMS, switch to Airplane Mode immediately and scan/report with KISA at 118. Official apps come strictly from Google Play Store.",
+            visaLawImpactKo = "문자로 받은 .apk 파일을 설치했다면 즉시 비행기 탑승 모드를 켜고 KISA(118)에 신고하세요. 공식 앱은 플레이스토어에서만 설치해야 합니다.",
+            checkQuestionEn = "You receive: 'Go here www.copunggo.com and claim your 2000won gift voucher.' Why is this dangerous?",
+            checkQuestionKo = "'www.copunggo.com에서 2000원 기프트 바우처를 받으세요' 문자가 왔습니다. 왜 위험할까요?",
+            checkOptionsEn = listOf(
+                "A) It uses a misspelled lookalike domain (copunggo vs coupang.com) to harvest credentials or install malware.",
+                "B) Small 2,000 KRW vouchers are always verified by Korean Consumer Agency.",
+                "C) It is safe because it starts with www."
+            ),
+            checkOptionsKo = listOf(
+                "A) 쿠팡 공식 도메인(coupang.com)을 사칭한 가짜 유사 도메인으로 개인정보나 악성 앱을 노린다.",
+                "B) 2,000원 이하 소액 쿠폰은 모두 안전하다.",
+                "C) www로 시작하는 주소는 모두 공인 기업 사이트다."
+            ),
+            checkCorrectIndex = 0,
+            checkExplanationEn = "Right! Always check exact domain spelling and never claim vouchers from unsolicited SMS links.",
+            checkExplanationKo = "정답입니다! 스펠링을 교묘히 바꾼 유사 도메인은 100% 스미싱입니다."
+        ),
+
+        ScamLesson(
+            id = "LESSON_TUITION_HOUSING",
+            lessonNumber = 5,
+            durationMinutes = 2,
+            category = ScamCategory.HOUSING_RENTAL,
+            targetVisas = listOf(StudentVisaCategory.D2_UNIVERSITY, StudentVisaCategory.D4_LANGUAGE),
+            titleEn = "Tuition & Student Housing Deposit Scams",
+            titleKo = "등록금·장학금 및 원룸 보증금 사기 예방",
+            subtitleEn = "Protect your semester tuition & housing deposit (보증금) before transferring",
+            subtitleKo = "대학 등록금 납부 계좌 사칭과 원룸·고시원 가짜 매물 보증금 사기 구별하기",
+            overviewEn = "At semester start, scammers target new D-2 and D-4 students with discounted tuition/currency-exchange brokers or cheap 'foreigner-friendly' one-room deposits demanding reservation money before viewing.",
+            overviewKo = "학기 초에는 환전·등록금 할인 대행을 미끼로 한 사기나, 방을 보여주기도 전에 '예약금·보증금' 선입금을 요구하는 원룸·고시원 사기가 D-2/D-4 학생들에게 집중됩니다.",
+            sampleScamMessage = "[Urgent Dorm/Studio Deal] 3-min from campus! Deposit 1M won only if you transfer 300,000 won reservation deposit today before 5 PM—other students are waiting.",
+            clues = listOf(
+                LessonClue(
+                    triggerText = "transfer 300,000 won reservation deposit today",
+                    clueTitleEn = "Pre-Viewing Deposit Pressure",
+                    clueTitleKo = "실물 매물 확인 전 계약금·예약금 선입금 강요",
+                    explanationEn = "Never transfer a reservation deposit (가계약금) before inspecting the room in person, checking the Building Registry (등기부등본), and signing with a licensed realtor (공인중개사).",
+                    explanationKo = "직접 방을 보고 등기부등본과 임대인 신분증을 확인하기 전에는 절대 가계약금이나 보증금을 송금하지 마세요."
+                )
+            ),
+            visaLawImpactEn = "Valid Korean housing contracts are required for your ARC address registration (체류지 변경신고 within 14 days). Fake contracts can jeopardize your ARC registration.",
+            visaLawImpactKo = "외국인등록증 체류지 신고(14일 이내)를 위해서는 정상적인 임대차계약서가 필수입니다. 사기 계약 시 보증금 손실과 체류지 신고 문제가 발생합니다.",
+            checkQuestionEn = "When renting an off-campus studio in Korea, when is it safe to send the deposit?",
+            checkQuestionKo = "한국에서 학교 밖 원룸을 구할 때 보증금/계약금을 송금해도 안전한 시점은?",
+            checkOptionsEn = listOf(
+                "A) Only after inspecting the room in person, verifying the owner's ID & property registry (등기부등본), and signing a written contract.",
+                "B) Immediately over KakaoTalk if the room photos look clean and cheap.",
+                "C) Whenever a stranger on Facebook groups offers a 30% discount."
+            ),
+            checkOptionsKo = listOf(
+                "A) 직접 방을 확인하고 등기부등본·소유자 신분증을 대조한 뒤 정식 계약서를 작성할 때.",
+                "B) 사진이 깔끔하고 저렴하면 카톡으로 즉시 계약금을 보낸다.",
+                "C) SNS 그룹에서 30% 할인을 제안할 때 바로 송금한다."
+            ),
+            checkCorrectIndex = 0,
+            checkExplanationEn = "Exactly! Always inspect the property, check 등기부등본, and transfer only to the verified property owner's bank account.",
+            checkExplanationKo = "정답입니다! 실물 확인, 등기부등본 대조, 소유자 본인 명의 계좌 입금 원칙을 꼭 지키세요."
+        ),
+
+        ScamLesson(
+            id = "LESSON_D10_E7_CAREER",
+            lessonNumber = 6,
+            durationMinutes = 2,
+            category = ScamCategory.JOB_EMPLOYMENT,
+            targetVisas = listOf(StudentVisaCategory.D10_JOB_SEEKER, StudentVisaCategory.E7_GRADUATE_WORKER),
+            titleEn = "D-10 / E-7 Job Sponsorship & Tax Traps",
+            titleKo = "D-10 구직자 E-7 비자 사기 & E-7 세금 스미싱",
+            subtitleEn = "Avoid fake visa-broker fees, crypto payroll scams & Hometax refund links",
+            subtitleKo = "가짜 취업비자 스폰서 선입금, 정산 알바 및 국세청 연말정산 사칭 차단",
+            overviewEn = "Graduates on D-10 Job Seeker visas face fake recruiters demanding 'E-7 sponsorship processing fees' or offering 'remote financial settlement' roles. Meanwhile, E-7 workers are targeted with fake NTS tax-refund links and unauthorized side-job offers.",
+            overviewKo = "졸업 후 D-10 구직비자 소지자는 'E-7 비자 스폰서 대행료' 선입금 사기나 '재택 정산 업무' 위장 범죄에 노출되기 쉽습니다. E-7 취업자는 국세청 연말정산 환급 스미싱과 불법 겸업 제안을 주의해야 합니다.",
+            sampleScamMessage = "Congrats! Guaranteed E-7 visa sponsorship at our Seoul partner firm. Transfer 650,000 KRW visa document fee today to lock your slot: http://e7-career-kr.example.com",
+            clues = listOf(
+                LessonClue(
+                    triggerText = "Transfer 650,000 KRW visa document fee",
+                    clueTitleEn = "Upfront Employment / Visa Fee",
+                    clueTitleKo = "취업·비자 발급 명목 선입금 요구",
+                    explanationEn = "Under Korea's Employment Security Act, charging job seekers upfront sponsorship or placement fees via chat links is illegal.",
+                    explanationKo = "직업안정법상 구직자에게 비자 스폰서나 취업 알선 명목으로 선입금을 요구하는 것은 불법입니다."
+                ),
+                LessonClue(
+                    triggerText = "e7-career-kr.example.com",
+                    clueTitleEn = "Unverified Recruitment Link",
+                    clueTitleKo = "공식 기업·정부 도메인이 아닌 외부 링크",
+                    explanationEn = "Verify job offers on official platforms (JobKorea, Saramin, Worknet, WorldJob) and official company domains.",
+                    explanationKo = "채용 공고는 워크넷, 잡코리아, 사람인 등 공인 플랫폼과 기업 공식 홈페이지에서 직접 확인하세요."
+                )
+            ),
+            visaLawImpactEn = "D-10 holders may only perform Immigration-reported internships. E-7 workers are tied to their sponsored employer; unauthorized side jobs or mule accounts trigger visa cancellation.",
+            visaLawImpactKo = "D-10 비자는 신고된 인턴십만 가능하며, E-7 비자는 지정된 근무처 외 부업 시 비자가 취소됩니다.",
+            checkQuestionEn = "A recruiter guarantees an E-7 work visa if you first wire 500,000 KRW for 'immigration processing'. How should you respond?",
+            checkQuestionKo = "채용 담당자가 '출입국 비자 수속비' 50만원을 먼저 송금하면 E-7 비자를 보장한다고 합니다. 올바른 판단은?",
+            checkOptionsEn = listOf(
+                "A) Reject it as a job scam—real employers file E-7 sponsorship directly without charging upfront chat fees.",
+                "B) Pay half before the interview and half after.",
+                "C) Lend them your bank card to cover the processing fee."
+            ),
+            checkOptionsKo = listOf(
+                "A) 즉시 거절한다. 정상 기업은 메신저로 비자 수속비 선입금을 요구하지 않는다.",
+                "B) 면접 전 절반, 면접 후 절반을 송금한다.",
+                "C) 수속비 대신 체크카드를 빌려준다."
+            ),
+            checkCorrectIndex = 0,
+            checkExplanationEn = "Correct! Legitimate Korean employers never demand upfront visa sponsorship fees from applicants.",
+            checkExplanationKo = "정답입니다! 정상적인 한국 기업은 지원자에게 비자 스폰서 비용 선입금을 요구하지 않습니다."
+        )
+    )
 }

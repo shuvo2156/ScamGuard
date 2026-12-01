@@ -8,6 +8,8 @@ import com.bridgeguard.app.domain.model.OfficialVerification
 import com.bridgeguard.app.domain.model.ScamCategory
 import com.bridgeguard.app.domain.model.ScamIndicator
 import com.bridgeguard.app.domain.model.ScamRiskLevel
+import com.bridgeguard.app.domain.model.StudentVisaCategory
+import com.bridgeguard.app.domain.model.VisaContextAssessment
 import java.util.Locale
 
 /**
@@ -25,7 +27,11 @@ class ScamDetectionEngine(
     private val liveCheckAvailable: Boolean = false
 ) {
 
-    fun analyze(message: String): AnalysisResult {
+    fun analyze(
+        message: String,
+        visaCategory: StudentVisaCategory = StudentVisaCategory.D2_UNIVERSITY,
+        visaContextBoostEnabled: Boolean = true
+    ): AnalysisResult {
         val trimmed = message.trim()
         if (trimmed.isBlank()) {
             return baseResult(
@@ -42,7 +48,16 @@ class ScamDetectionEngine(
                 reasonsEn = listOf("The message is empty, so there is not enough evidence to classify it."),
                 reasonsKo = listOf("메시지가 비어 있어 분류할 증거가 충분하지 않습니다."),
                 adviceEn = listOf("No action needed."),
-                adviceKo = listOf("특별한 조치가 필요하지 않습니다.")
+                adviceKo = listOf("특별한 조치가 필요하지 않습니다."),
+                visaContext = VisaContextAssessment(
+                    visaCategory = visaCategory,
+                    visaRiskElevated = false,
+                    scoreBoost = 0,
+                    alertTitleEn = "${visaCategory.code} Context Ready",
+                    alertTitleKo = "${visaCategory.code} 비자 문맥 대기",
+                    impactEn = "No message content to evaluate against ${visaCategory.titleEn} rules.",
+                    impactKo = "${visaCategory.titleKo} 기준으로 검사할 메시지 내용이 없습니다."
+                )
             )
         }
 
@@ -58,7 +73,7 @@ class ScamDetectionEngine(
         val topicImmigration = any(norm, "외국인등록증", "alien registration", "arc card", "체류자격", "체류기간",
             "비자", "visa", "immigration", "출입국", "hikorea", "하이코리아")
         val topicGov = any(norm, "검찰", "경찰", "prosecutor", "prosecution", "수사관", "금융감독원", "금감원",
-            "fss", "court", "법원", "대검", "중앙지검", "police")
+            "fss", "court", "법원", "대검", "중앙지검", "police", "국세청", "nts", "세무서")
         val topicJob = any(norm, "알바", "아르바이트", "job", "employment", "채용", "구인", "part time", "part-time",
             "통장 대여", "체크카드 대여", "계좌 대여", "수거책", "전달책", "cash courier", "고수익", "일당", "rent account")
         val topicDelivery = any(norm, "택배", "배송", "delivery", "parcel", "우체국", "cj대한통운", "cj logistics",
@@ -70,8 +85,8 @@ class ScamDetectionEngine(
         val topicInvestment = any(norm, "investment", "invest", "crypto", "cryptocurrency", "bitcoin", "비트코인", "코인",
             "투자", "재테크", "trading", "etf", "guaranteed return")
         val topicRomance = any(norm, "romance", "dating", "연애", "데이트", "girlfriend", "boyfriend", "lonely", "stranger")
-        val topicMessenger = any(norm, "gift card", "giftcard", "기프트카드", "기프트 카드", "상품권", "gift voucher",
-            "voucher", "broken screen", "screen cracked", "액정", "폰 액정", "핀번호", "핀 번호", "pin number", "엄마 나", "아빠 나", "mom my",
+        val topicMessenger = any(norm, "gift card", "giftcard", "기프트카드", "기프트 카드",
+            "broken screen", "screen cracked", "액정", "폰 액정", "핀번호", "핀 번호", "pin number", "엄마 나", "아빠 나", "mom my",
             "dad my", "phone is broken", "i broke my phone")
         val topicVoucher = any(norm, "voucher", "gift voucher", "coupon", "쿠폰", "상품권", "gift card",
             "giftcard", "기프트카드", "기프트 카드", "무료 증정", "이벤트 당첨", "경품", "무료 쿠폰", "claim your",
@@ -110,23 +125,17 @@ class ScamDetectionEngine(
         val nonOfficialWithClaim = hasAnyUrl && !hasOfficialUrl &&
             (impersonation || topicImmigration || topicGov || topicDelivery || topicBanking || topicBrand || topicVoucher || tooGood || threat || credentialRequest)
 
-        // ---- Score (severity signal, not a probability) ----
-        var score = 0
-        if (credentialRequest) score += 50
-        if (accountRental) score += 50
-        if (threat) score += 40
-        if (moneyRequest) score += 30
-        if (nonOfficialWithClaim) score += 30
-        if (tooGood) score += 25
-        if (secrecy) score += 25
-        if (hasSuspiciousUrl) score += 25
-        if (impersonation) score += 10
-        if (urgency) score += 8
-        if (clickCta) score += 8
-        score = score.coerceIn(0, 100)
+        // ---- Student Visa Context Signals ----
+        val jobSolicitationMarker = any(norm, "no visa", "비자 무관", "허가 없이", "without permit", "6개월",
+            "현금", "cash", "일당", "시급", "지급", "모집", "구함", "구합니다", "hiring", "recruit",
+            "telegram", "텔레그램", "카톡", "whatsapp", "수거책", "대여", "rent")
+        val d10SponsorTrap = any(norm, "e-7", "e7", "sponsorship", "sponsor", "스폰서", "취업비자", "비자 대행",
+            "settlement", "정산 대행", "payroll", "agency fee", "취업 수수료")
+        val e7TaxOrWorkerTrap = any(norm, "국세청", "연말정산", "환급", "tax refund", "hometax", "건강보험",
+            "국민연금", "근로자 대출", "worker loan", "nts", "nhis")
 
         // ---- Classification from signal *combinations* ----
-        val classification = classify(
+        var classification = classify(
             credentialRequest = credentialRequest,
             accountRental = accountRental,
             moneyRequest = moneyRequest,
@@ -140,6 +149,50 @@ class ScamDetectionEngine(
             hasAnyUrl = hasAnyUrl,
             voucherLure = topicVoucher
         )
+
+        val visaEval = evaluateVisaContext(
+            visaCategory = visaCategory,
+            enabled = visaContextBoostEnabled,
+            classification = classification,
+            topicImmigration = topicImmigration,
+            topicGov = topicGov,
+            topicJob = topicJob,
+            topicBanking = topicBanking,
+            topicTuition = topicTuition,
+            topicHousing = topicHousing,
+            jobSolicitationMarker = jobSolicitationMarker,
+            d10SponsorTrap = d10SponsorTrap,
+            e7TaxOrWorkerTrap = e7TaxOrWorkerTrap,
+            accountRental = accountRental,
+            moneyRequest = moneyRequest,
+            credentialRequest = credentialRequest,
+            threat = threat,
+            tooGood = tooGood,
+            deceptionLink = hasSuspiciousUrl || nonOfficialWithClaim,
+            hasAnyUrl = hasAnyUrl
+        )
+
+        if (visaEval.forceScam) {
+            classification = MessageClassification.SCAM
+        } else if (visaEval.forceSuspicious && classification == MessageClassification.LEGITIMATE) {
+            classification = MessageClassification.SUSPICIOUS
+        }
+
+        // ---- Score (severity signal, not a probability) ----
+        var score = 0
+        if (credentialRequest) score += 50
+        if (accountRental) score += 50
+        if (threat) score += 40
+        if (moneyRequest) score += 30
+        if (nonOfficialWithClaim) score += 30
+        if (tooGood) score += 25
+        if (secrecy) score += 25
+        if (hasSuspiciousUrl) score += 25
+        if (impersonation) score += 10
+        if (urgency) score += 8
+        if (clickCta) score += 8
+        score += visaEval.assessment.scoreBoost
+        score = score.coerceIn(0, 100)
 
         val risk = riskFor(score, classification)
         val category = pickCategory(
@@ -163,7 +216,8 @@ class ScamDetectionEngine(
         // ---- Evidence (only real signals, each with a bilingual explanation) ----
         val indicators = buildIndicators(
             credentialRequest, accountRental, threat, moneyRequest, tooGood, secrecy,
-            nonOfficialWithClaim, hasSuspiciousUrl, impersonation, urgency, clickCta, hasAnyUrl
+            nonOfficialWithClaim, hasSuspiciousUrl, impersonation, urgency, clickCta, hasAnyUrl,
+            visaEval.extraIndicator
         )
 
         val reasonsEn = mutableListOf<String>()
@@ -181,10 +235,14 @@ class ScamDetectionEngine(
         val intent = describeIntent(credentialRequest, accountRental, moneyRequest, threat, tooGood, hasAnyUrl, classification)
         val action = describeAction(credentialRequest, accountRental, moneyRequest, clickCta, hasAnyUrl, threat, classification)
 
-        val verification = if (hasAnyUrl || impersonation || topicImmigration || topicGov || topicDelivery || topicBanking) {
+        val claimsOfficial = impersonation || topicImmigration || topicGov || topicDelivery || topicBanking || topicTuition
+        val hasRelevantTopic = claimsOfficial || topicJob || accountRental || topicHousing || topicInvestment || topicVoucher || topicBrand
+        val verification = if (hasAnyUrl || hasRelevantTopic || classification != MessageClassification.LEGITIMATE) {
             OfficialSourceVerifier.verify(
                 message = trimmed,
-                claimsOfficial = impersonation || topicImmigration || topicGov || topicDelivery || topicBanking,
+                claimsOfficial = claimsOfficial,
+                category = category,
+                hasRelevantContext = hasRelevantTopic || classification != MessageClassification.LEGITIMATE,
                 liveCheckAvailable = liveCheckAvailable
             )
         } else null
@@ -204,8 +262,69 @@ class ScamDetectionEngine(
             reasonsKo = reasonsKo,
             adviceEn = adviceFor(category, classification, true),
             adviceKo = adviceFor(category, classification, false),
-            verification = verification
+            verification = verification,
+            visaContext = visaEval.assessment
         )
+    }
+
+    /**
+     * Returns true when the deterministic on-device engine is uncertain, borderline, or sees
+     * unverified links / weak signals where Gemini or OpenAI cloud analysis adds clarity.
+     */
+    fun needsCloudBackup(result: AnalysisResult, message: String): Boolean {
+        val trimmed = message.trim()
+        if (trimmed.isBlank() || !AiScamAnalysisService.hasEmbeddedCloudKeys()) return false
+
+        if (result.classification == MessageClassification.UNCERTAIN ||
+            result.classification == MessageClassification.SUSPICIOUS
+        ) {
+            return true
+        }
+
+        if (result.classification == MessageClassification.LEGITIMATE && result.riskScore >= 10) {
+            return true
+        }
+
+        val hasUnrecognizedUrl = OfficialSourceVerifier.extractUrls(trimmed).any {
+            !it.isOfficialGoKr && !it.isKnownOfficial && !it.isKnownBank &&
+                !it.isKnownUniversity && !it.isKnownCourier
+        }
+        return result.classification == MessageClassification.LEGITIMATE && hasUnrecognizedUrl
+    }
+
+    /**
+     * Runs on-device contextual analysis first and automatically invokes Gemini / OpenAI
+     * cloud fallback (via [AiScamAnalysisService]) when on-device analysis needs backup.
+     * Must be invoked from an IO / background thread.
+     */
+    fun analyzeWithCloudFallback(
+        message: String,
+        visaCategory: StudentVisaCategory = StudentVisaCategory.D2_UNIVERSITY,
+        visaContextBoostEnabled: Boolean = true,
+        forceCloud: Boolean = false
+    ): AnalysisResult {
+        val onDevice = analyze(message, visaCategory, visaContextBoostEnabled)
+        if (!forceCloud && !needsCloudBackup(onDevice, message)) {
+            return onDevice
+        }
+
+        val cloudResult = AiScamAnalysisService.analyzeWithCloudFallback(
+            message = message,
+            visaCategory = visaCategory,
+            visaBoostEnabled = visaContextBoostEnabled
+        )
+        if (cloudResult != null) {
+            return cloudResult.copy(
+                visaContext = cloudResult.visaContext ?: onDevice.visaContext,
+                officialVerification = cloudResult.officialVerification ?: onDevice.officialVerification
+            )
+        }
+
+        return if (forceCloud) {
+            AiScamAnalysisService.analyzeOnDeviceAi(message, visaCategory, visaContextBoostEnabled)
+        } else {
+            onDevice
+        }
     }
 
     // ------------------------------------------------------------------ helpers
@@ -275,10 +394,10 @@ class ScamDetectionEngine(
             topicImmigration -> ScamCategory.IMMIGRATION_VISA
             topicGov -> ScamCategory.GOVERNMENT_IMPERSONATION
             topicDelivery -> ScamCategory.DELIVERY_PARCEL
+            topicMessenger -> ScamCategory.MESSENGER_PHISHING
             topicBanking -> ScamCategory.BANKING_FINANCIAL
             credentialRequest -> ScamCategory.PHISHING_CREDENTIAL
             topicVoucher || topicBrand -> ScamCategory.PHISHING_CREDENTIAL
-            topicMessenger -> ScamCategory.MESSENGER_PHISHING
             topicInvestment -> ScamCategory.INVESTMENT_CRYPTO
             topicRomance -> ScamCategory.ROMANCE_SOCIAL_ENGINEERING
             topicHousing -> ScamCategory.HOUSING_RENTAL
@@ -299,9 +418,11 @@ class ScamDetectionEngine(
         impersonation: Boolean,
         urgency: Boolean,
         clickCta: Boolean,
-        hasAnyUrl: Boolean
+        hasAnyUrl: Boolean,
+        visaIndicator: ScamIndicator? = null
     ): List<ScamIndicator> {
         val list = mutableListOf<ScamIndicator>()
+        if (visaIndicator != null) list.add(visaIndicator)
         if (credentialRequest) list.add(ind("SIG_CREDENTIAL", 50, ScamCategory.PHISHING_CREDENTIAL,
             "Credential / code request", "인증번호·비밀번호 요구",
             "Asks you to reveal a verification code, password, PIN, or a photo of your ID/card.",
@@ -509,6 +630,310 @@ class ScamDetectionEngine(
     else -> listOf(EmergencyContact.POLICE)
 }
 
+    private data class VisaEvalInternal(
+        val assessment: VisaContextAssessment,
+        val extraIndicator: ScamIndicator? = null,
+        val forceScam: Boolean = false,
+        val forceSuspicious: Boolean = false
+    )
+
+    private fun evaluateVisaContext(
+        visaCategory: StudentVisaCategory,
+        enabled: Boolean,
+        classification: MessageClassification,
+        topicImmigration: Boolean,
+        topicGov: Boolean,
+        topicJob: Boolean,
+        topicBanking: Boolean,
+        topicTuition: Boolean,
+        topicHousing: Boolean,
+        jobSolicitationMarker: Boolean,
+        d10SponsorTrap: Boolean,
+        e7TaxOrWorkerTrap: Boolean,
+        accountRental: Boolean,
+        moneyRequest: Boolean,
+        credentialRequest: Boolean,
+        threat: Boolean,
+        tooGood: Boolean,
+        deceptionLink: Boolean,
+        hasAnyUrl: Boolean
+    ): VisaEvalInternal {
+        if (!enabled || visaCategory == StudentVisaCategory.GENERAL_RESIDENT) {
+            return VisaEvalInternal(
+                assessment = VisaContextAssessment(
+                    visaCategory = visaCategory,
+                    visaRiskElevated = false,
+                    scoreBoost = 0,
+                    alertTitleEn = "${visaCategory.code} Context Active",
+                    alertTitleKo = "${visaCategory.code} 문맥 검사",
+                    impactEn = if (classification == MessageClassification.LEGITIMATE) {
+                        "No visa-targeted threat detected for ${visaCategory.titleEn}."
+                    } else {
+                        "Standard risk assessment applied (${visaCategory.workRuleSummaryEn})."
+                    },
+                    impactKo = if (classification == MessageClassification.LEGITIMATE) {
+                        "${visaCategory.titleKo} 기준 비자 표적 위험이 감지되지 않았습니다."
+                    } else {
+                        "표준 사기 탐지 기준이 적용되었습니다 (${visaCategory.workRuleSummaryKo})."
+                    }
+                )
+            )
+        }
+
+        val hasRiskSignal = credentialRequest || accountRental || moneyRequest || threat || tooGood || deceptionLink
+
+        return when (visaCategory) {
+            StudentVisaCategory.D4_LANGUAGE -> {
+                val illegalWorkForD4 = topicJob && (jobSolicitationMarker || accountRental || tooGood || moneyRequest || hasAnyUrl)
+                val studentTrap = (topicImmigration || topicTuition || topicHousing) && hasRiskSignal
+                when {
+                    illegalWorkForD4 -> {
+                        val ind = ind(
+                            "SIG_VISA_D4_WORK", 50, ScamCategory.ILLEGAL_PART_TIME_JOB,
+                            "D-4 Visa Prohibited Work Trap", "D-4 어학연수 비자 불법 취업 위험",
+                            "D-4 trainees are banned from part-time work for the first 6 months and require TOPIK 2+ & permit afterwards. This job offer risks visa cancellation.",
+                            "D-4 비자는 입국 6개월간 취업이 전면 금지되며 이후에도 허가가 필요합니다. 이 알바 제안은 비자 취소 및 강제퇴거 위험이 있습니다."
+                        )
+                        VisaEvalInternal(
+                            assessment = VisaContextAssessment(
+                                visaCategory = visaCategory,
+                                visaRiskElevated = true,
+                                scoreBoost = 50,
+                                alertTitleEn = "🚨 D-4 Visa Violation & Scam Alert",
+                                alertTitleKo = "🚨 D-4 비자 위반 및 사기 고위험",
+                                impactEn = "As a D-4 Language Trainee, unauthorized part-time work or cash-in-hand gigs violate Immigration Control Act Art. 18 and frequently serve as voice-phishing mule traps.",
+                                impactKo = "D-4 어학연수생은 허가 없는 아르바이트 자체가 불법이며, '비자 무관·현금 지급' 알바는 대포통장·현금수거책 범죄에 악용됩니다."
+                            ),
+                            extraIndicator = ind,
+                            forceScam = accountRental || tooGood || moneyRequest || jobSolicitationMarker,
+                            forceSuspicious = true
+                        )
+                    }
+                    studentTrap -> {
+                        val ind = ind(
+                            "SIG_VISA_D4_TARGET", 15, ScamCategory.IMMIGRATION_VISA,
+                            "D-4 Student Status Exploitation", "D-4 체류자격 불안 악용",
+                            "Exploits D-4 trainees' visa/academy/housing status to extract money or credentials.",
+                            "D-4 어학연수생의 비자·어학원·숙소 계약을 악용하여 금전 또는 개인정보를 노립니다."
+                        )
+                        VisaEvalInternal(
+                            assessment = VisaContextAssessment(
+                                visaCategory = visaCategory,
+                                visaRiskElevated = true,
+                                scoreBoost = 15,
+                                alertTitleEn = "⚠️ D-4 Language Student Target",
+                                alertTitleKo = "⚠️ D-4 어학연수생 표적 위협",
+                                impactEn = "This message targets D-4 visa/academy/housing fears. Verify directly through your language institute or 1345.",
+                                impactKo = "어학연수생의 체류·등록금·숙소 불안을 노린 메시지입니다. 어학원 행정실 또는 1345로 직접 확인하세요."
+                            ),
+                            extraIndicator = ind
+                        )
+                    }
+                    else -> VisaEvalInternal(
+                        assessment = VisaContextAssessment(
+                            visaCategory = visaCategory,
+                            visaRiskElevated = false,
+                            scoreBoost = 0,
+                            alertTitleEn = if (classification == MessageClassification.LEGITIMATE) "D-4 Visa Context Safe" else "D-4 Context Evaluated",
+                            alertTitleKo = if (classification == MessageClassification.LEGITIMATE) "D-4 비자 문맥 안전" else "D-4 비자 문맥 검토 완료",
+                            impactEn = if (classification == MessageClassification.LEGITIMATE) {
+                                "No D-4 visa work or immigration trap detected."
+                            } else {
+                                "Flagged under general scam rules. Never transfer money or click unverified links as a D-4 resident."
+                            },
+                            impactKo = if (classification == MessageClassification.LEGITIMATE) {
+                                "D-4 비자 관련 불법 취업이나 출입국 사칭 징후가 없습니다."
+                            } else {
+                                "일반 사기 규칙으로 탐지되었습니다. D-4 체류 중 출처 불명의 링크 클릭이나 송금을 절대 삼가세요."
+                            }
+                        )
+                    )
+                }
+            }
+
+            StudentVisaCategory.D2_UNIVERSITY -> {
+                val illegalWorkForD2 = (topicJob || accountRental) && (accountRental || tooGood || jobSolicitationMarker)
+                val campusOrVisaTrap = (topicImmigration || topicTuition || topicHousing || topicGov) && hasRiskSignal
+                when {
+                    illegalWorkForD2 -> {
+                        val ind = ind(
+                            "SIG_VISA_D2_WORK", 20, ScamCategory.ILLEGAL_PART_TIME_JOB,
+                            "D-2 Work Permit & Mule Risk", "D-2 시간제취업 위반·대포통장 위험",
+                            "D-2 students require Immigration permit (시간제취업 허가). 'No visa needed', card rental, or cash courier offers lead to deportation.",
+                            "D-2 유학생은 출입국 시간제취업 허가 없이 일하거나 통장·카드를 빌려주면 형사 처벌 및 강제퇴거 대상이 됩니다."
+                        )
+                        VisaEvalInternal(
+                            assessment = VisaContextAssessment(
+                                visaCategory = visaCategory,
+                                visaRiskElevated = true,
+                                scoreBoost = 20,
+                                alertTitleEn = "🚨 D-2 Visa & Work Permit Risk",
+                                alertTitleKo = "🚨 D-2 유학생 비자·취업 위험",
+                                impactEn = "Violates D-2 Part-Time Work Permit rules (시간제취업 허가). Even claiming ignorance does not stop deportation under Korean law.",
+                                impactKo = "D-2 시간제취업 허가 규정을 위반하며, 몰랐다고 해도 출입국관리법상 강제퇴거 처분을 받게 됩니다."
+                            ),
+                            extraIndicator = ind,
+                            forceScam = accountRental || tooGood || moneyRequest
+                        )
+                    }
+                    campusOrVisaTrap -> {
+                        val ind = ind(
+                            "SIG_VISA_D2_CAMPUS", 15, ScamCategory.IMMIGRATION_VISA,
+                            "D-2 Academic / ARC Exploitation", "D-2 유학생 체류·등록금 악용",
+                            "Targets D-2 students using fake ARC, tuition, scholarship, or housing deposit claims.",
+                            "D-2 유학생의 외국인등록증(ARC), 등록금, 장학금, 보증금 문제를 사칭한 위협입니다."
+                        )
+                        VisaEvalInternal(
+                            assessment = VisaContextAssessment(
+                                visaCategory = visaCategory,
+                                visaRiskElevated = true,
+                                scoreBoost = 15,
+                                alertTitleEn = "⚠️ D-2 Student Context Alert",
+                                alertTitleKo = "⚠️ D-2 유학생 맞춤 경고",
+                                impactEn = "Targets D-2 university students. Always verify tuition on your university portal (.ac.kr) and visa issues via 1345.",
+                                impactKo = "D-2 정규 유학생을 노린 사칭입니다. 등록금은 대학 공식 포털(.ac.kr), 비자는 1345에서 직접 확인하세요."
+                            ),
+                            extraIndicator = ind
+                        )
+                    }
+                    else -> VisaEvalInternal(
+                        assessment = VisaContextAssessment(
+                            visaCategory = visaCategory,
+                            visaRiskElevated = false,
+                            scoreBoost = 0,
+                            alertTitleEn = if (classification == MessageClassification.LEGITIMATE) "D-2 Visa Context Safe" else "D-2 Context Evaluated",
+                            alertTitleKo = if (classification == MessageClassification.LEGITIMATE) "D-2 비자 문맥 안전" else "D-2 비자 문맥 검토 완료",
+                            impactEn = if (classification == MessageClassification.LEGITIMATE) {
+                                "Message aligns with normal D-2 university life."
+                            } else {
+                                "General scam threat detected. Protect your D-2 status by never sharing OTPs, cards, or ARC photos."
+                            },
+                            impactKo = if (classification == MessageClassification.LEGITIMATE) {
+                                "정상적인 D-2 대학 생활 메시지로 판단됩니다."
+                            } else {
+                                "일반 사기 위협이 감지되었습니다. D-2 비자 보호를 위해 OTP·카드·ARC 사진을 절대 공유하지 마세요."
+                            }
+                        )
+                    )
+                }
+            }
+
+            StudentVisaCategory.D10_JOB_SEEKER -> {
+                val jobOrSponsorTrap = (d10SponsorTrap || topicJob || accountRental) &&
+                    (moneyRequest || tooGood || deceptionLink || hasAnyUrl || accountRental || d10SponsorTrap)
+                val immigrationTrap = topicImmigration && hasRiskSignal
+                when {
+                    jobOrSponsorTrap -> {
+                        val ind = ind(
+                            "SIG_VISA_D10_JOB", 20, ScamCategory.JOB_EMPLOYMENT,
+                            "D-10 Visa Sponsorship / Payroll Trap", "D-10 구직비자 취업 사칭 위험",
+                            "D-10 job seekers are targeted by fake E-7 visa sponsorship fees and illegal 'remote settlement' jobs.",
+                            "D-10 구직자를 상대로 E-7 비자 스폰서 비용 선입금이나 불법 정산 대행 알바를 유도하는 위험이 있습니다."
+                        )
+                        VisaEvalInternal(
+                            assessment = VisaContextAssessment(
+                                visaCategory = visaCategory,
+                                visaRiskElevated = true,
+                                scoreBoost = 20,
+                                alertTitleEn = "🚨 D-10 Job & E-7 Sponsorship Alert",
+                                alertTitleKo = "🚨 D-10 구직·E-7 비자 사칭 경고",
+                                impactEn = "D-10 holders can only perform Immigration-registered internships. Upfront E-7 visa fees or money-handling gigs jeopardize future work visas.",
+                                impactKo = "D-10 비자는 신고된 인턴십만 가능합니다. 선입금 요구나 자금 정산 알바는 향후 취업비자 발급을 영구 제한할 수 있습니다."
+                            ),
+                            extraIndicator = ind,
+                            forceScam = moneyRequest || deceptionLink || accountRental || (d10SponsorTrap && hasAnyUrl)
+                        )
+                    }
+                    immigrationTrap -> {
+                        val ind = ind(
+                            "SIG_VISA_D10_IMM", 15, ScamCategory.IMMIGRATION_VISA,
+                            "D-10 Extension / Point Trap", "D-10 비자 연장·점수제 사칭",
+                            "Exploits D-10 visa renewal anxiety with fake penalties or non-official links.",
+                            "D-10 구직비자 연장 및 점수제 심사를 사칭해 범칙금이나 링크 클릭을 유도합니다."
+                        )
+                        VisaEvalInternal(
+                            assessment = VisaContextAssessment(
+                                visaCategory = visaCategory,
+                                visaRiskElevated = true,
+                                scoreBoost = 15,
+                                alertTitleEn = "⚠️ D-10 Extension Phishing Alert",
+                                alertTitleKo = "⚠️ D-10 체류 연장 피싱 주의",
+                                impactEn = "Verify D-10 extensions and score notices strictly on HiKorea (hikorea.go.kr) or 1345.",
+                                impactKo = "D-10 연장 및 점수 통보는 반드시 하이코리아(hikorea.go.kr) 또는 1345에서 확인하세요."
+                            ),
+                            extraIndicator = ind
+                        )
+                    }
+                    else -> VisaEvalInternal(
+                        assessment = VisaContextAssessment(
+                            visaCategory = visaCategory,
+                            visaRiskElevated = false,
+                            scoreBoost = 0,
+                            alertTitleEn = if (classification == MessageClassification.LEGITIMATE) "D-10 Visa Context Safe" else "D-10 Context Evaluated",
+                            alertTitleKo = if (classification == MessageClassification.LEGITIMATE) "D-10 비자 문맥 안전" else "D-10 비자 문맥 검토 완료",
+                            impactEn = if (classification == MessageClassification.LEGITIMATE) {
+                                "No D-10 employment or visa-broker trap detected."
+                            } else {
+                                "Protect your D-10 transition to E-7 by rejecting unverified fees and credential links."
+                            },
+                            impactKo = if (classification == MessageClassification.LEGITIMATE) {
+                                "D-10 구직비자 관련 취업 브로커 사기 징후가 없습니다."
+                            } else {
+                                "E-7 전환을 안전하게 지키기 위해 출처 불명의 수수료·인증 링크를 거부하세요."
+                            }
+                        )
+                    )
+                }
+            }
+
+            StudentVisaCategory.E7_GRADUATE_WORKER -> {
+                val workerTrap = (e7TaxOrWorkerTrap || topicBanking || topicGov) && hasRiskSignal
+                if (workerTrap) {
+                    val ind = ind(
+                        "SIG_VISA_E7_WORKER", 15, ScamCategory.BANKING_FINANCIAL,
+                        "E-7 Tax / Worker Financial Target", "E-7 취업자 세금·대출 스미싱",
+                        "Targets foreign professionals with fake NTS tax refunds, insurance updates, or worker loans.",
+                        "E-7 취업비자 체류자를 노린 가짜 국세청 환급, 건강보험 정산, 근로자 대출 사기 위험이 있습니다."
+                    )
+                    VisaEvalInternal(
+                        assessment = VisaContextAssessment(
+                            visaCategory = visaCategory,
+                            visaRiskElevated = true,
+                            scoreBoost = 15,
+                            alertTitleEn = "⚠️ E-7 Worker Financial & Tax Alert",
+                            alertTitleKo = "⚠️ E-7 취업자 금융·세금 사칭 경고",
+                            impactEn = "Check tax refunds only on Hometax (hometax.go.kr). Side-hustle account lending risks E-7 revocation.",
+                            impactKo = "세금 환급은 홈택스(hometax.go.kr)에서만 확인하세요. 겸업 알바나 통장 대여 시 E-7 비자가 취소됩니다."
+                        ),
+                        extraIndicator = ind
+                    )
+                } else {
+                    VisaEvalInternal(
+                        assessment = VisaContextAssessment(
+                            visaCategory = visaCategory,
+                            visaRiskElevated = false,
+                            scoreBoost = 0,
+                            alertTitleEn = if (classification == MessageClassification.LEGITIMATE) "E-7 Visa Context Safe" else "E-7 Context Evaluated",
+                            alertTitleKo = if (classification == MessageClassification.LEGITIMATE) "E-7 비자 문맥 안전" else "E-7 비자 문맥 검토 완료",
+                            impactEn = if (classification == MessageClassification.LEGITIMATE) {
+                                "No E-7 tax or financial impersonation detected."
+                            } else {
+                                "General scam risk flagged. Keep your employer-sponsored E-7 status safe."
+                            },
+                            impactKo = if (classification == MessageClassification.LEGITIMATE) {
+                                "E-7 비자 관련 세금·금융 사칭 징후가 없습니다."
+                            } else {
+                                "일반 사기 위협이 감지되었습니다. 취업 비자 보호를 위해 링크·송금 요청을 무시하세요."
+                            }
+                        )
+                    )
+                }
+            }
+
+            StudentVisaCategory.GENERAL_RESIDENT -> error("Handled above")
+        }
+    }
+
     private fun baseResult(
         message: String,
         classification: MessageClassification,
@@ -524,7 +949,8 @@ class ScamDetectionEngine(
         reasonsKo: List<String>,
         adviceEn: List<String>,
         adviceKo: List<String>,
-        verification: OfficialVerification? = null
+        verification: OfficialVerification? = null,
+        visaContext: VisaContextAssessment? = null
     ): AnalysisResult = AnalysisResult(
         rawMessage = message,
         classification = classification,
@@ -543,6 +969,7 @@ class ScamDetectionEngine(
         adviceEn = adviceEn,
         adviceKo = adviceKo,
         officialVerification = verification,
+        visaContext = visaContext,
         emergencyContacts = if (classification == MessageClassification.LEGITIMATE) emptyList() else contactsFor(category),
         engineSource = EngineSource.OFFLINE_RULES
     )

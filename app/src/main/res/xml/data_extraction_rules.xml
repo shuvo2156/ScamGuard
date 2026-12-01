@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="bridgeguard_profile_prefs.xml" />
+        <include domain="sharedpref" path="bridgeguard_exclusion_prefs.xml" />
+        <include domain="sharedpref" path="bridgeguard_lessons_prefs.xml" />
+        <include domain="sharedpref" path="bridgeguard_cloud_account_prefs.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="bridgeguard_profile_prefs.xml" />
+        <include domain="sharedpref" path="bridgeguard_exclusion_prefs.xml" />
+        <include domain="sharedpref" path="bridgeguard_lessons_prefs.xml" />
+        <include domain="sharedpref" path="bridgeguard_cloud_account_prefs.xml" />
+    </device-transfer>
+</data-extraction-rules>

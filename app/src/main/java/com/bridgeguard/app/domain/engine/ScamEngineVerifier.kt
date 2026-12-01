@@ -4,6 +4,7 @@ import com.bridgeguard.app.domain.model.AnalysisResult
 import com.bridgeguard.app.domain.model.MessageClassification
 import com.bridgeguard.app.domain.model.ScamCategory
 import com.bridgeguard.app.domain.model.ScamRiskLevel
+import com.bridgeguard.app.domain.model.StudentVisaCategory
 
 data class TestCase(
     val id: String,
@@ -13,7 +14,8 @@ data class TestCase(
     val expectedClassification: MessageClassification,
     val expectedCategory: ScamCategory,
     val allowedRiskLevels: Set<ScamRiskLevel>,
-    val requiredIndicatorId: String? = null
+    val requiredIndicatorId: String? = null,
+    val visaCategory: StudentVisaCategory = StudentVisaCategory.D2_UNIVERSITY
 )
 
 data class TestResult(
@@ -200,6 +202,41 @@ object ScamEngineVerifier {
             expectedClassification = MessageClassification.UNCERTAIN,
             expectedCategory = ScamCategory.OTHER_SUSPICIOUS,
             allowedRiskLevels = setOf(ScamRiskLevel.LOW, ScamRiskLevel.MEDIUM)
+        ),
+
+        // ---- Student Visa Context-Based Detection Cases ----
+        TestCase(
+            id = "TC_VISA_D4_01",
+            nameEn = "D-4 First 6-Month Prohibited Part-Time Trap",
+            nameKo = "D-4 어학연수생 6개월 이내 불법 알바 유인",
+            sampleMessage = "[어학연수생 환영] 입국 6개월 이내도 비자 무관 현금 일당 알바 모집! 텔레그램 문의",
+            expectedClassification = MessageClassification.SCAM,
+            expectedCategory = ScamCategory.JOB_EMPLOYMENT,
+            allowedRiskLevels = setOf(ScamRiskLevel.HIGH, ScamRiskLevel.CRITICAL),
+            requiredIndicatorId = "SIG_VISA_D4_WORK",
+            visaCategory = StudentVisaCategory.D4_LANGUAGE
+        ),
+        TestCase(
+            id = "TC_VISA_D10_01",
+            nameEn = "D-10 Fake E-7 Visa Sponsorship Fee Scam",
+            nameKo = "D-10 구직자 대상 E-7 스폰서 선입금 사기",
+            sampleMessage = "Guaranteed E-7 visa sponsorship job! Pay 500,000 won agency processing fee via http://e7-visa-agency.example.com",
+            expectedClassification = MessageClassification.SCAM,
+            expectedCategory = ScamCategory.JOB_EMPLOYMENT,
+            allowedRiskLevels = setOf(ScamRiskLevel.HIGH, ScamRiskLevel.CRITICAL),
+            requiredIndicatorId = "SIG_VISA_D10_JOB",
+            visaCategory = StudentVisaCategory.D10_JOB_SEEKER
+        ),
+        TestCase(
+            id = "TC_VISA_E7_01",
+            nameEn = "E-7 Fake Tax Refund Smishing",
+            nameKo = "E-7 취업비자 연말정산 국세청 환급 사칭 스미싱",
+            sampleMessage = "[국세청] 연말정산 환급금 정산 오류로 계좌 본인인증 필요: http://hometax-refund.example.com",
+            expectedClassification = MessageClassification.SCAM,
+            expectedCategory = ScamCategory.GOVERNMENT_IMPERSONATION,
+            allowedRiskLevels = setOf(ScamRiskLevel.HIGH, ScamRiskLevel.CRITICAL),
+            requiredIndicatorId = "SIG_VISA_E7_WORKER",
+            visaCategory = StudentVisaCategory.E7_GRADUATE_WORKER
         )
     )
 
@@ -208,7 +245,7 @@ object ScamEngineVerifier {
         var passedCount = 0
 
         for (test in testSuite) {
-            val actual = engine.analyze(test.sampleMessage)
+            val actual = engine.analyze(test.sampleMessage, test.visaCategory)
 
             val classificationMatches = actual.classification == test.expectedClassification
             val categoryMatches = actual.primaryCategory == test.expectedCategory

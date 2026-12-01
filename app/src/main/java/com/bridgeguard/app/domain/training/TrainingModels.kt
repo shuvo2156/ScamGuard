@@ -1,7 +1,10 @@
 package com.bridgeguard.app.domain.training
 
+import android.content.Context
+import com.bridgeguard.app.backup.GoogleCloudBackupManager
 import com.bridgeguard.app.domain.model.EmergencyContact
 import com.bridgeguard.app.domain.model.ScamCategory
+import com.bridgeguard.app.domain.model.StudentVisaCategory
 
 /**
  * Detailed real-world scam scenario flashcard to educate international students
@@ -92,3 +95,73 @@ data class GoldenTimeStep(
     val agencyNameEn: String,
     val agencyNameKo: String
 )
+
+/**
+ * A highlighted clue inside a scam message anatomy lesson.
+ */
+data class LessonClue(
+    val triggerText: String,
+    val clueTitleEn: String,
+    val clueTitleKo: String,
+    val explanationEn: String,
+    val explanationKo: String
+)
+
+/**
+ * Structured interactive Scam Detection Lesson tailored to international students in Korea.
+ */
+data class ScamLesson(
+    val id: String,
+    val lessonNumber: Int,
+    val durationMinutes: Int,
+    val category: ScamCategory,
+    val targetVisas: List<StudentVisaCategory>,
+    val titleEn: String,
+    val titleKo: String,
+    val subtitleEn: String,
+    val subtitleKo: String,
+    val overviewEn: String,
+    val overviewKo: String,
+    val sampleScamMessage: String,
+    val clues: List<LessonClue>,
+    val visaLawImpactEn: String,
+    val visaLawImpactKo: String,
+    val checkQuestionEn: String,
+    val checkQuestionKo: String,
+    val checkOptionsEn: List<String>,
+    val checkOptionsKo: List<String>,
+    val checkCorrectIndex: Int,
+    val checkExplanationEn: String,
+    val checkExplanationKo: String
+)
+
+object LessonProgressManager {
+    private const val PREFS_NAME = "bridgeguard_lessons_prefs"
+    private const val KEY_COMPLETED_SET = "completed_lesson_ids"
+
+    fun getCompletedLessonIds(context: Context): Set<String> {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getStringSet(KEY_COMPLETED_SET, emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun markCompleted(context: Context, lessonId: String): Set<String> {
+        val current = getCompletedLessonIds(context).toMutableSet()
+        current.add(lessonId)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putStringSet(KEY_COMPLETED_SET, current).apply()
+        GoogleCloudBackupManager.notifySettingsChanged(context)
+        return current
+    }
+
+    fun setCompletedLessonIds(context: Context, ids: Set<String>) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putStringSet(KEY_COMPLETED_SET, HashSet(ids)).apply()
+        GoogleCloudBackupManager.notifySettingsChanged(context)
+    }
+
+    fun resetProgress(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().remove(KEY_COMPLETED_SET).apply()
+        GoogleCloudBackupManager.notifySettingsChanged(context)
+    }
+}

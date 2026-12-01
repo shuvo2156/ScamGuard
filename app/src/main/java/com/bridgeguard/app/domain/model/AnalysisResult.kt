@@ -27,6 +27,7 @@ data class AnalysisResult(
     val adviceEn: List<String>,
     val adviceKo: List<String>,
     val officialVerification: OfficialVerification? = null,
+    val visaContext: VisaContextAssessment? = null,
     val emergencyContacts: List<EmergencyContact>,
     val engineSource: EngineSource = EngineSource.OFFLINE_RULES,
     val timestamp: Long = System.currentTimeMillis()
@@ -36,6 +37,12 @@ enum class EngineSource {
     /** Deterministic on-device contextual analysis. */
     OFFLINE_RULES,
 
-    /** Remote LLM analysis, only ever called with explicit user consent. */
-    GEMINI_AI
+    /** On-device contextual AI engine (no API key required). */
+    ON_DEVICE_AI,
+
+    /** Cloud LLM fallback/analysis via Google Gemini. */
+    GEMINI_AI,
+
+    /** Cloud LLM fallback/analysis via OpenAI. */
+    OPENAI_AI
 }

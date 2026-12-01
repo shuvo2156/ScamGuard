@@ -58,6 +58,23 @@ object AlertRepository {
         recordScan(alert)
     }
 
+    @Synchronized
+    fun deleteScan(alertId: String): Boolean {
+        val removedFromAll = allScans.removeAll { it.id == alertId }
+        val removedFromAlerts = alerts.removeAll { it.id == alertId }
+        if (removedFromAll || removedFromAlerts) {
+            totalScannedCount = (totalScannedCount - 1).coerceAtLeast(allScans.size)
+            val latest = allScans.firstOrNull()
+            lastScannedApp = latest?.appName
+            lastScannedTime = latest?.timestamp
+            if (allScans.isEmpty()) {
+                totalScannedCount = 0
+            }
+            return true
+        }
+        return false
+    }
+
     fun clearAlerts() {
         alerts.clear()
         allScans.clear()
